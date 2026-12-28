@@ -1,0 +1,26 @@
+{
+  "updated": "2026-12-28",
+  "currency": "USD",
+  "models": {
+    "deepseek-flash": { "currency": "USD", "input": 0.15, "output": 0.6 },
+    "gemini-4-argon": { "currency": "USD", "input": 4, "output": 20 },
+    "glm-5.3": { "currency": "CNY", "input": 8, "output": 28 },
+    "glm-5.3-flash": { "currency": "CNY", "input": 0.8, "output": 2.8 },
+    "gpt-5.6-luna": { "currency": "USD", "input": 0.2, "output": 1.2 },
+    "gpt-5.6-terra": { "currency": "USD", "input": 2, "output": 12 },
+    "gpt-6-astra": { "currency": "USD", "input": 10, "output": 50 },
+    "gpt-6-luna": { "currency": "USD", "input": 0.1, "output": 0.5 },
+    "gpt-6-sol": { "currency": "USD", "input": 2, "output": 10 },
+    "gpt-6.1-sol": { "currency": "USD", "input": 2, "output": 10 },
+    "gpt-6.2-astra": { "currency": "USD", "input": 8, "output": 40 },
+    "gpt-6.2-sol": { "currency": "USD", "input": 2, "output": 10 },
+    "gpt-6.3-astra": { "currency": "USD", "input": 8, "output": 40 },
+    "grok-4.7": { "currency": "USD", "input": 2, "output": 6 },
+    "kimi-k3.1-pro": { "currency": "CNY", "input": 13, "output": 68 },
+    "minimax-m3": { "currency": "CNY", "input": 2.1, "output": 8.4 },
+    "minimax-m3.1-flash": { "currency": "CNY", "input": 1, "output": 4 },
+    "qwen3.8-flash": { "currency": "CNY", "input": 0.8, "output": 2.7 },
+    "qwen3.8-max": { "currency": "CNY", "input": 12, "output": 36 },
+    "qwen4-max": { "currency": "CNY", "input": 10, "output": 30 }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "ModelHub",
+    "description": "Adds your self-hosted ModelHub gateway to the model picker, with model visibility and names, key quota, public prices and recent usage for that key. The key is kept in DSH's credential store."
+  }
+}

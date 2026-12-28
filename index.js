@@ -1,0 +1,559 @@
+   
+                                          
+  
+                                                                              
+                                                                              
+                                                                    
+  
+                                                                             
+                                                                    
+  
+                                                                        
+                                                                      
+                                                                
+   
+import { readFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import z from '@deepseek-ai/schemastery';
+import {
+  LlmError, RetryPolicySchema, attributionHeaders, resolveImageAttachmentAccess, resolveRetryPolicy,
+} from '@deepseek-ai/dsh-llm';
+import { credentialRef } from '@deepseek-ai/dsh-credentials';
+import { ModelHubAdapter } from './lib/adapter.js';
+import { assertUsableApiKey } from './lib/api-key.js';
+import { Catalog, DEFAULT_TTL_MS, isChatModel } from './lib/catalog.js';
+import { readLogs, readStatus, readTokenUsage } from './lib/account.js';
+import { compareVersions, diagnose } from './lib/diagnose.js';
+import { explainImageError, imageTool } from './lib/image-tool.js';
+import { generateImages, imageRequest, saveImages } from './lib/images.js';
+import { createPanel, panelRoutes } from './lib/panel.js';
+import { pickerLogoStyle } from './lib/picker-logos.js';
+import { normalizePicker, presentModels } from './lib/picker.js';
+import { Pricing } from './lib/pricing.js';
+import { APIS, LEVELS, resolveModel } from './lib/profiles.js';
+import { discountFor as computeDiscount, loadOfficial, modelBadge, officialFor } from './lib/official.js';
+import { SITES, SITE_IDS, consoleLinks, resolveSites } from './lib/sites.js';
+import { fingerprint, redact, siteRoot } from './lib/util.js';
+
+const manifest = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
+const officialList = loadOfficial(new URL('./data/vendor-prices.json', import.meta.url));
+
+export const name = 'modelhub';
+export const inject = ['llm'];
+
+const Model = z.object({
+  id: z.string().required().description('Model id as the gateway lists it.'),
+  name: z.string().description('Display name in the model picker.'),
+  contextWindow: z.number().step(1).min(1).description('Context window in tokens; overrides what the gateway publishes.'),
+  maxTokens: z.number().step(1).min(1).description('Maximum output tokens, sent as the per-request cap.'),
+  input: z.array(z.union(['text', 'image'])).default(undefined).description('Input types the model accepts.'),
+  reasoningLevels: z.array(z.union([...LEVELS])).default(undefined).description('Reasoning levels to offer. Only list levels the model accepts.'),
+  api: z.union([...APIS]).description('Force the wire protocol for this model.'),
+});
+
+ 
+const Picker = z.object({
+  hidden: z.array(z.string()).default([]).description('Model ids left out of the picker.'),
+  names: z.dict(z.string()).description('Display names by model id.'),
+});
+
+const siteSchema = (site) => z.object({
+  enabled: z.boolean().default(true).description('Show this gateway in the model picker.'),
+  displayName: z.string().description('Group heading in the model picker.'),
+  baseURL: z.string().description('Gateway address, with or without /v1. Defaults to MODELHUB_BASE_URL or https://modelhub.crabcrab.cc.'),
+  consoleURL: z.string().description('Web console address; defaults to baseURL.'),
+  apiKeyEnv: z.string().role('credential-ref').default(site.apiKeyEnv).description('Credential reference holding the gateway relay key.'),
+  headers: z.dict(z.string()).description('Extra HTTP headers for this gateway only.'),
+  models: z.array(Model).default([]).description('Empty serves every chat model the gateway lists for your key. A non-empty list serves exactly these.'),
+  picker: Picker.description('Which of the served models the model picker shows. Does not affect conversations already using a model.'),
+});
+
+export const Config = z.object({
+  sites: z.object(Object.fromEntries(SITE_IDS.map((id) => {
+    const site = SITES.find((entry) => entry.id === id);
+    return [id, siteSchema(site).description(`${site.displayName} — ${site.baseURL}`)];
+  }))).description('The ModelHub gateway.'),
+  imageTool: z.object({
+    enabled: z.boolean().default(false).description('Offer the model a tool that generates images. Each call is charged at ModelHub prices.'),
+    model: z.string().description('Image model id. The tool is offered only once one is set.'),
+  }).description('Image generation from a conversation.'),
+  pricing: z.object({
+    enabled: z.boolean().default(true).description('Read ModelHub\'s public pricing catalog (no key sent) to show and estimate prices.'),
+    group: z.string().default('default').description('Group whose ratio is applied to published prices.'),
+  }).description('Model pricing.'),
+  catalogTtlMs: z.number().min(10_000).default(DEFAULT_TTL_MS).description('How long a fetched model list is reused before the gateway is asked again.'),
+  streamIdleTimeoutMs: z.number().min(1000).max(2147483647).default(300_000).description('Abort a model stream that stays silent this long.'),
+  retryPolicy: RetryPolicySchema,
+}).volatile();
+
+export function apply(ctx, config) {
+  const settingsNs = ctx.fiber.entry?.options.id ?? name;
+  const current = () => (typeof config?.get === 'function' ? config.get() : config) ?? {};
+  const lastError = new Map();
+  const reportError = (scope, error) => {
+    const line = `${error?.code ?? 'ERROR'}: ${redact(error?.message ?? error)}`;
+    if (lastError.get(scope) === line) return;
+    lastError.set(scope, line);
+    ctx.logger.warn(`modelhub: ${scope}: ${line}`);
+  };
+
+  let sitesMemo;
+  const sites = () => {
+    const raw = current();
+    if (sitesMemo?.raw !== raw) sitesMemo = { raw, value: resolveSites(raw) };
+    return sitesMemo.value;
+  };
+  const siteFor = (provider) => {
+    const site = sites().find((entry) => entry.id === provider);
+    if (!site) throw new LlmError(`modelhub: no site owns the provider route "${provider}"`, 'UNKNOWN_PROVIDER');
+    return site;
+  };
+  const pickerFor = (siteId) => normalizePicker(current().sites?.[siteId]?.picker);
+
+  const readKey = async (site) => {
+    const stored = (await ctx.get('credentials')?.resolve(credentialRef(site.apiKeyEnv)))?.value;
+    return { value: stored ?? process.env[site.apiKeyEnv], source: stored ? 'dsh' : 'environment' };
+  };
+  const keyFor = async (site) => {
+    const { value } = await readKey(site);
+    if (!value) {
+      throw new LlmError(
+        `modelhub: no key set. Open Settings → Models, find ModelHub and paste a relay key (create one in the ModelHub console under ${consoleLinks(site).keys}).`,
+        'MISSING_CREDENTIAL',
+      );
+    }
+    return assertUsableApiKey(value, 'modelhub', site.apiKeyEnv);
+  };
+  const findKey = async (site) => {
+    const { value, source } = await readKey(site);
+    if (!value) return { code: 'MISSING_CREDENTIAL' };
+    try {
+      return { value: assertUsableApiKey(value, 'modelhub', site.apiKeyEnv), source };
+    } catch {
+      return { code: 'INVALID_CREDENTIAL' };
+    }
+  };
+
+  const dshHome = process.env.DSH_HOME && path.isAbsolute(process.env.DSH_HOME) ? process.env.DSH_HOME : path.join(os.homedir(), '.dsh');
+  const dataDir = path.join(dshHome, 'plugin-data', 'dsh-modelhub-provider');
+  const imagesDir = path.join(dataDir, 'images');
+
+  const catalog = new Catalog({
+    cacheDir: dataDir,
+    ttlMs: current().catalogTtlMs ?? DEFAULT_TTL_MS,
+    headers: () => attributionHeaders(),
+    onChange: (siteId) => {
+      try {
+        ctx.emit('llm/models-updated', siteId);
+      } catch (error) {
+        ctx.logger.warn(error);
+      }
+    },
+    onError: (siteId, error) => reportError(siteId, error),
+  });
+
+  const publicHeaders = () => Object.fromEntries(Object.entries(attributionHeaders() ?? {}).map(([header, value]) => [
+    header, header.toLowerCase() === 'user-agent' ? String(value).replace(/\s*dsh-profile\/\S*$/, '') : value,
+  ]));
+  const pricing = new Pricing({
+    group: current().pricing?.group || 'default',
+    headers: () => publicHeaders(),
+    onError: (siteId, error) => reportError(`${siteId} prices`, error),
+    onUpdate: (siteId) => {
+      try {
+        ctx.emit('llm/models-updated', siteId);
+      } catch (error) {
+        ctx.logger.warn(error);
+      }
+    },
+  });
+  const pricingEnabled = () => current().pricing?.enabled !== false;
+  const pricesFor = (site) => {
+    if (!pricingEnabled()) return undefined;
+    try {
+      return pricing.peek(site);
+    } catch (error) {
+      ctx.logger.warn(`modelhub: prices not used: ${error?.message ?? error}`);
+      return undefined;
+    }
+  };
+
+  const statusCache = new Map();
+  const serverInfo = async (site, { signal, force = false } = {}) => {
+    const cacheKey = `${site.id}|${site.baseURL}`;
+    const hit = statusCache.get(cacheKey);
+    if (hit && !force && Date.now() - hit.at < 60_000) return hit.value;
+    const value = await readStatus(site, { signal });
+    statusCache.set(cacheKey, { at: Date.now(), value });
+    return value;
+  };
+  const tokenUsage = async (site, apiKey, options = {}) => {
+    try {
+      return { state: 'ok', token: await readTokenUsage(site, apiKey, options) };
+    } catch (error) {
+      if (error?.code === 'AUTH') return { state: 'refused', status: error.status };
+      return { state: 'hidden', code: error?.code };
+    }
+  };
+  const logsFor = (site, apiKey, options = {}) => readLogs(site, apiKey, options);
+
+  const lifetime = new AbortController();
+  ctx.effect(() => () => {
+    lifetime.abort(new Error('unloaded'));
+    catalog.close();
+    pricing.close();
+  });
+
+  const listFor = async (site, apiKey, opts) => {
+    try {
+      const listed = await catalog.get(site, apiKey, opts);
+      lastError.delete(site.id);
+      return listed;
+    } catch (error) {
+      if (opts?.signal?.aborted) throw error;
+      throw new LlmError(
+        redact(`modelhub: cannot read the model list from ${site.baseURL}: ${error.message}`, apiKey),
+        error.code === 'AUTH' ? 'AUTH' : 'TRANSPORT',
+        { cause: error },
+      );
+    }
+  };
+
+  const modelsFor = async (site, apiKey, { signal, force = false, awaitPricing = false } = {}) => {
+    const explicit = site.models;
+    let listed;
+    try {
+      listed = await listFor(site, apiKey, { signal, force });
+    } catch (error) {
+      if (!explicit.length || signal?.aborted) throw error;
+    }
+    let table = pricesFor(site);
+    if (pricingEnabled()) {
+      if (awaitPricing) {
+        table = await pricing.get(site, { signal, force }).catch((error) => {
+          reportError(`${site.id} prices`, error);
+          return table;
+        });
+      } else if (!table) {
+        pricing.get(site, { signal }).catch((error) => reportError(`${site.id} prices`, error));
+      }
+    }
+    const byId = new Map((listed?.entries ?? []).map((entry) => [entry.id, entry]));
+    const wanted = explicit.length
+      ? explicit.map((override) => ({ entry: byId.get(override.id) ?? { id: override.id }, override }))
+      : [...byId.values()].filter(isChatModel).map((entry) => ({ entry, override: {} }));
+    const items = [];
+    for (const { entry, override } of wanted) {
+      const meta = table?.meta?.[entry.id] ?? {};
+      const effective = {
+        ...entry,
+        ...(meta.description ? { description: meta.description } : {}),
+        ...(meta.tags ? { tags: meta.tags } : {}),
+        ...(meta.icon ? { icon: meta.icon } : {}),
+        ...(meta.vendorName ? { vendorName: meta.vendorName } : {}),
+        ...(meta.ownedBy ? { ownedBy: meta.ownedBy } : {}),
+        ...(!entry.endpoints && meta.endpoints ? { endpoints: meta.endpoints, protocols: meta.protocols } : {}),
+        ...(!entry.input?.length && meta.input ? { input: meta.input } : {}),
+        ...(!entry.contextWindow && meta.contextWindow ? { contextWindow: meta.contextWindow } : {}),
+        ...(!entry.maxTokens && meta.maxTokens ? { maxTokens: meta.maxTokens } : {}),
+      };
+      const price = table?.prices?.[entry.id];
+      const resolved = resolveModel(site, effective, { override, price });
+      if (!resolved) continue;
+      items.push({
+        model: resolved.model,
+        entry: effective,
+        ...(price ? { price } : {}),
+        ...(resolved.pinnedMaxTokens !== undefined ? { pinnedMaxTokens: resolved.pinnedMaxTokens } : {}),
+        ...(resolved.cut ? { cut: resolved.cut } : {}),
+        ceiling: resolved.ceiling ?? resolved.model.maxTokens,
+      });
+    }
+    const caps = (listed?.entries ?? []).map((entry) => entry.maxRequestBytes).filter(Boolean);
+    return {
+      items,
+      stamp: `${listed?.fetchedAt ?? 0}|${table?.fetchedAt ?? 0}`,
+      maxRequestBytes: caps.length ? Math.min(...caps) : undefined,
+      prices: table,
+      served: listed ? [...byId.keys()] : undefined,
+    };
+  };
+
+  const capture = (provider) => {
+    const site = structuredClone(siteFor(provider));
+    let key;
+    const requireApiKey = () => key ??= keyFor(site);
+    return {
+      site,
+      apiKeyRef: credentialRef(site.apiKeyEnv),
+      requireApiKey,
+      models: async (opts) => modelsFor(site, await requireApiKey(), opts),
+    };
+  };
+
+  const dshVersion = () => /deepseek-harness\/([\w.+-]+)/.exec(attributionHeaders()['user-agent'] ?? '')?.[1];
+  const badgesSupported = () => {
+    const version = dshVersion();
+    return Boolean(version) && compareVersions(version, '0.2.2-0') >= 0;
+  };
+  const versions = () => ({
+    plugin: manifest.version,
+    dsh: dshVersion(),
+    node: process.version,
+    platform: `${process.platform} ${process.arch}`,
+  });
+
+  const present = (provider, rows) => presentModels(pickerFor(provider), rows);
+
+  const discountForModel = (modelId, price, status) => {
+    if (!pricingEnabled() || !price || officialList.broken) return undefined;
+    return computeDiscount(price, officialFor(modelId, officialList), { exchangeRate: status?.usdExchangeRate });
+  };
+
+   
+  const badges = async (provider, resolved) => {
+    if (!badgesSupported()) return undefined;
+    const site = siteFor(provider);
+    const table = resolved.prices;
+    if (!table) return undefined;
+    const status = await serverInfo(site).catch(() => undefined);
+    const found = new Map();
+    for (const { model } of resolved.items) {
+      const badge = modelBadge(discountForModel(model.id, table.prices?.[model.id], status));
+      if (badge) found.set(model.id, badge);
+    }
+    return found;
+  };
+
+  const adapter = new ModelHubAdapter({
+    site: siteFor,
+    capture,
+    present,
+    badges,
+    reportError,
+    logger: ctx.logger,
+    retryPolicy: () => resolveRetryPolicy(current().retryPolicy, 'modelhub retryPolicy'),
+    streamIdleTimeoutMs: () => current().streamIdleTimeoutMs ?? 300_000,
+    resolveAttachments: () => ctx.get('attachments'),
+    resolveImageAccess: (attachments, ref) => resolveImageAttachmentAccess(attachments, (hostPath) => ctx.get('fs')?.processPathFromHostPath(hostPath), ref),
+  });
+
+   
+  let registration;
+  let registeredRoutes = [];
+  let directory;
+  let directoryKey;
+  let registering = false;
+  const ensureRegistration = () => {
+    if (registering) return;
+    registering = true;
+    try {
+      syncRegistration();
+    } finally {
+      registering = false;
+    }
+  };
+  const syncRegistration = () => {
+    const enabled = sites().filter((site) => site.enabled);
+    const routes = enabled.map((site) => site.id);
+    const entries = enabled.map((site) => ({
+      provider: site.id,
+      displayName: site.displayName,
+      settingsNs,
+      settingsPath: ['sites', site.id],
+      declared: false,
+      defaultBaseURL: site.baseURL,
+    }));
+    const key = JSON.stringify(entries);
+    try {
+      if (directoryKey !== key) {
+        if (!entries.length) {
+          directory?.();
+          directory = undefined;
+        } else if (directory) directory.replace(entries);
+        else directory = ctx.llm.registerConfigurableProviders(entries);
+        directoryKey = key;
+      }
+    } catch (error) {
+      ctx.logger.warn(`modelhub: provider directory not updated: ${error.message}`);
+    }
+    if (registeredRoutes.length === routes.length && registeredRoutes.every((route, index) => route === routes[index])) return;
+    try {
+      if (!routes.length) {
+        registration?.();
+        registration = undefined;
+      } else if (registration) registration.replace(routes);
+      else registration = ctx.llm.registerAdapter(routes, adapter);
+      registeredRoutes = routes;
+    } catch (error) {
+      ctx.logger.warn(`modelhub: provider routes are not all available yet (${error.code ?? error.message})`);
+    }
+  };
+  ensureRegistration();
+  ctx.effect(() => () => {
+    registration?.();
+    registration = undefined;
+    registeredRoutes = [];
+    directory?.();
+    directory = undefined;
+    directoryKey = undefined;
+  });
+  ctx.on('llm/adapters-updated', () => {
+    const routes = sites().filter((site) => site.enabled).map((site) => site.id);
+    if (routes.length !== registeredRoutes.length || routes.some((route, index) => route !== registeredRoutes[index])) ensureRegistration();
+  });
+  ctx.on('credentials/reference-updated', (ref) => {
+    for (const site of sites()) {
+      if (site.apiKeyEnv !== String(ref)) continue;
+      lastError.delete(site.id);
+      try {
+        ctx.emit('llm/models-updated', site.id);
+      } catch (error) {
+        ctx.logger.warn(error);
+      }
+    }
+  });
+  const pickers = () => JSON.stringify(sites().map((site) => pickerFor(site.id)));
+  let shownPickers = pickers();
+  ctx.on('loader/volatile-update', () => {
+    sitesMemo = undefined;
+    catalog.ttlMs = current().catalogTtlMs ?? DEFAULT_TTL_MS;
+    catalog.invalidate();
+    pricing.setGroup(current().pricing?.group || 'default');
+    pricing.invalidate();
+    statusCache.clear();
+    try {
+      ensureRegistration();
+    } catch (error) {
+      ctx.logger.error(error);
+    }
+    syncImageTool();
+    if (shownPickers !== (shownPickers = pickers())) {
+      for (const site of sites()) {
+        try {
+          ctx.emit('llm/models-updated', site.id);
+        } catch (error) {
+          ctx.logger.warn(error);
+        }
+      }
+    }
+  });
+
+   
+  const imageConfig = () => {
+    const { enabled, model } = current().imageTool ?? {};
+    return { enabled: enabled === true, model: model || undefined };
+  };
+  const drawImage = async (model, args, signal) => {
+    const site = structuredClone(sites()[0]);
+    const apiKey = await keyFor(site);
+    const body = imageRequest(model, args);
+    let result;
+    try {
+      result = await generateImages({ site, apiKey, headers: attributionHeaders(), model, body, signal });
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      throw new Error(redact(explainImageError(error, { model }), apiKey));
+    }
+    return { model, images: await saveImages(imagesDir, result.images), ...(result.problems.length ? { problems: result.problems } : {}) };
+  };
+  let tools;
+  let offered;
+  const syncImageTool = () => {
+    const { enabled, model } = imageConfig();
+    const wanted = tools && enabled && sites()[0].enabled ? model : undefined;
+    if (offered?.model === wanted) return;
+    offered?.dispose();
+    offered = undefined;
+    if (!wanted) return;
+    try {
+      offered = { model: wanted, dispose: tools.register(imageTool({ model: wanted, run: (args, signal) => drawImage(wanted, args, signal) })) };
+    } catch (error) {
+      ctx.logger.warn(`modelhub: image tool is not available: ${error.message}`);
+    }
+  };
+  ctx.inject(['tools'], (scope) => {
+    tools = scope.tools;
+    syncImageTool();
+    scope.effect(() => () => {
+      offered?.dispose();
+      offered = undefined;
+      tools = undefined;
+    });
+  });
+
+   
+  const panel = createPanel({
+    site: () => structuredClone(sites()[0]),
+    picker: () => pickerFor(sites()[0].id),
+    findKey,
+    requireKey: keyFor,
+    keyRev: (_site, key) => fingerprint(key),
+    serverInfo,
+    tokenUsage,
+    logs: logsFor,
+    catalog,
+    modelsFor,
+    pricing: (site, { signal, force } = {}) => pricing.get(site, { signal, force }),
+    pricingEnabled,
+    discountFor: (modelId, price, status) => discountForModel(modelId, price, status),
+    usableCount: async (site, apiKey, { signal } = {}) => (await listFor(site, apiKey, { signal })).entries.filter(isChatModel).length,
+    imageTool: imageConfig,
+    toolsAvailable: () => tools !== undefined,
+    imagesDir,
+    imageModels: (site, apiKey, { signal } = {}) => catalog.imageModels(site, apiKey, { signal }),
+    settings: () => ctx.get('settings'),
+    settingsNs,
+    versions,
+    range: manifest.engines.dsh,
+    diagnose: async (site, { signal } = {}) => {
+      const key = await findKey(site);
+      return diagnose({
+        site,
+        key,
+        catalog,
+        picker: pickerFor(site.id),
+        pricing,
+        pricingEnabled: pricingEnabled(),
+        imageTool: { available: tools !== undefined, ...imageConfig() },
+        versions: versions(),
+        range: manifest.engines.dsh,
+        signal,
+      });
+    },
+  });
+  ctx.inject(['connection'], (scope) => {
+    if (typeof scope.connection?.fetch?.register !== 'function') return;
+    for (const route of panelRoutes(panel, imagesDir, lifetime.signal)) {
+      scope.effect(() => scope.connection.fetch.register(route));
+    }
+  });
+
+  const logoStyle = pickerLogoStyle('modelhub');
+  ctx.on('webserver/index-inject', (table) => {
+    if (Array.isArray(table)) table.push({ kind: 'style', text: logoStyle });
+  });
+
+   
+  if (typeof ctx.llm.registerModelDiscovery === 'function') {
+    ctx.effect(() => ctx.llm.registerModelDiscovery(settingsNs, async (request, signal) => {
+      const root = request.baseURL ? siteRoot(request.baseURL) : undefined;
+      const known = sites().find((site) => site.id === request.provider) ?? sites().find((site) => site.baseURL === root);
+      if (!known) throw new LlmError('modelhub: model discovery only answers for the ModelHub gateway', 'UNKNOWN_PROVIDER');
+      const site = { ...structuredClone(known), ...(root ? { baseURL: root } : {}) };
+      const apiKey = request.apiKey ? assertUsableApiKey(request.apiKey, 'modelhub', site.apiKeyEnv) : await keyFor(site);
+      const { items } = await modelsFor(site, apiKey, { signal, force: true });
+      const picker = pickerFor(site.id);
+      return items
+        .filter(({ model }) => picker.hidden.length === 0 || !picker.hidden.includes(model.id))
+        .map(({ model }) => ({
+          id: model.id,
+          name: model.name,
+          contextWindow: model.contextWindow,
+          maxTokens: model.maxTokens,
+          inputModalities: model.input,
+        }));
+    }));
+  }
+}

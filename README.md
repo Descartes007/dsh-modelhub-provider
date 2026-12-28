@@ -34,7 +34,7 @@ https://github.com/Descartes007/dsh-modelhub-provider.git
 
 | 功能 | 实现方式 |
 |---|---|
-| 模型选择器中的 ModelHub 分组 | 通过 `ctx.llm.registerAdapter` / `registerConfigurableProviders` 注册固定路由 `modelhub` 和 Host 适配器；调用 `GET /v1/models`，按密钥的分组与限制列出模型。DSH 原生提供搜索和分组展开，插件在模型行上补充厂商/像素图标以及折扣徽标。 |
+| 模型选择器中的 ModelHub 分组 | 通过 `ctx.llm.registerAdapter` / `registerConfigurableProviders` 注册固定路由 `modelhub` 和 Host 适配器；调用 `GET /v1/models`，按密钥的分组与限制列出模型。DSH 原生提供搜索和分组展开，插件在模型行上补充厂商图标、新版 ModelHub 太阳图标以及折扣徽标。 |
 | 密钥验证、保存与移除 | 设置卡片和插件页调用 `remote.llm.discoverModels` 验证，再通过 DSH 凭据服务写入；插件页顶栏显示掩码后的密钥和连接状态。 |
 | 模型管理 | **模型管理** 页签支持搜索、按显示/隐藏/有折扣筛选、按厂商分组折叠展开、折扣徽标、逐个开关、改名和恢复默认；写入 `sites.modelhub.picker`，隐藏只影响选择器，不影响已经使用该模型的会话。 |
 | 价格与额度 | 读取公开的 `GET /api/pricing` 和 `GET /api/status`，解析普通倍率和 `tiered_expr` 表达式定价（取基准/标准/非高峰档的输入输出单价），在模型管理里显示输入/输出单价（按分组倍率换算）和相对厂商官方价的折扣徽标，在页头显示密钥额度、已用额度、账户额度和过期时间。 |
@@ -122,7 +122,7 @@ npm test
 
 - 模型目录解析、按 key 缓存/TTL/磁盘副本、AUTH 清理；
 - `tiered_expr` 表达式定价、官方价对照与折扣徽标、旧版 DSH 不返回徽标；
-- DSH 选择器厂商图标/像素图标样式注入与分组折叠展开；
+- DSH 选择器厂商图标、新版 ModelHub 太阳图标样式注入与分组折叠展开；
 - 默认域名 `https://modelhub.crabcrab.cc` 与 `MODELHUB_BASE_URL` / `consoleURL` 覆盖；
 - 协议选择、Gemini 端点、覆盖项与输出上限；
 - `/api/pricing` 换算与 pi-ai 成本；
@@ -142,7 +142,7 @@ dsh-plugins/modelhub-provider/
 │   ├── profiles.js          # 模型能力解析
 │   ├── pricing.js           # /api/pricing 解析、tiered_expr 与成本换算
 │   ├── official.js          # 厂商官方价对照与折扣计算
-│   ├── picker-logos.js      # 选择器厂商/像素图标样式
+│   ├── picker-logos.js      # 选择器厂商图标与新版 ModelHub 太阳图标样式
 │   ├── account.js           # 状态、密钥额度、日志读取
 │   ├── usage.js             # 日志汇总
 │   ├── panel.js             # /api/modelhub.* 面板 RPC 与图片路由
@@ -151,7 +151,7 @@ dsh-plugins/modelhub-provider/
 │   ├── picker.js / sites.js / api-key.js / util.js
 ├── data/vendor-prices.json # 随包厂商价快照
 ├── locale/                  # 插件列表与详情页元数据
-├── icon.svg                 # ModelHub 图标
+├── icon.svg                 # ModelHub 新版太阳图标
 ├── cordis.patch.yml
 └── test/                    # 单元与 Host/Client 测试
 ```

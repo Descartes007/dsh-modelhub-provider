@@ -43,11 +43,12 @@ test('client module id equals the package name and locales carry metadata', () =
   }
 });
 
-test('icon is an SVG under the size limit', () => {
+test('icon is an SVG with the solar ModelHub logo under the size limit', () => {
   const icon = fs.readFileSync(new URL('icon.svg', root));
+  const text = icon.toString('utf8');
   assert.ok(icon.length > 100 && icon.length <= 256 * 1024);
-  assert.match(icon.toString('utf8'), /<svg[\s>]/);
-  assert.match(icon.toString('utf8'), /ModelHub/);
-  assert.match(icon.toString('utf8'), /shape-rendering="crispEdges"/);
-  assert.match(icon.toString('utf8'), /<rect /);
+  assert.match(text, /<svg[\s>]/);
+  assert.match(text, /aria-label="ModelHub"/);
+  assert.match(text, /<image href="data:image\/png;base64,/);
+  assert.doesNotMatch(text, /shape-rendering="crispEdges"/);
 });

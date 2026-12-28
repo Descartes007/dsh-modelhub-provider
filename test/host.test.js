@@ -265,6 +265,7 @@ test('picker gets discount badges and vendor logos from ModelHub prices', async 
     assert.match(table[0].text, /\[data-provider-id="modelhub"\]\[data-model-id\]/);
     assert.match(table[0].text, /data-model-id\^="claude"/);
     assert.match(table[0].text, /data:image\/svg\+xml/);
+    assert.match(table[0].text, /data:image\/png;base64/);
 
     globalThis.mockDshVersion = '0.2.1';
     const oldRows = await plugin.adapter.listModels('modelhub');

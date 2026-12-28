@@ -108,6 +108,7 @@ test('the page keeps the key field and works without a connection service', asyn
   const page = client.mount(PAGE, { view: 'page' });
   await page.settle();
   assert.ok(page.find((node) => node.type === 'input' && node.props.type === 'password').length > 0);
+  assert.ok(page.find((node) => node.type === 'img' && /^data:image\/png;base64,/.test(node.props.src ?? '')).length > 0);
   assert.match(page.text(), /API key|ModelHub/);
 });
 

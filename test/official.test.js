@@ -18,28 +18,30 @@ test('officialFor reads verified prices and the deepseek alias', () => {
   assert.equal(officialFor('missing', list), undefined);
 });
 
-test('discountFor compares against USD or CNY vendor list prices', () => {
+test('discountFor converts USD official prices with pricingUsdRate and compares CNY directly', () => {
   const deepseek = discountFor(
-    { input: 0.0857142857, output: 0.3428571429 },
+    { input: 0.6, output: 2.4 },
     officialFor('deepseek-flash', list),
-    { exchangeRate: 7 },
+    { pricingUsdRate: 7 },
   );
   assert.equal(deepseek.tenths, 5.8);
   assert.equal(deepseek.off, 42);
   assert.equal(deepseek.tier, 'blue');
   assert.deepEqual(modelBadge(deepseek), { text: { en: '42% off', zh: '5.8 折' }, tone: 'success' });
 
-  const glm = discountFor({ input: 0.6857142857, output: 2.4 }, officialFor('glm-5.4', list), { exchangeRate: 7 });
+  const glm = discountFor({ input: 4.8, output: 16.8 }, officialFor('glm-5.4', list), { pricingUsdRate: 7 });
   assert.equal(glm.tenths, 6);
   assert.equal(glm.off, 40);
   assert.equal(glm.tier, 'blue');
+  assert.deepEqual(glm.official, { input: 8 / 7, output: 4, currency: 'USD' });
   assert.equal(tierOf(7), 'clear');
 });
 
 test('discountFor hides equal, higher, unknown or per-call prices', () => {
   const official = officialFor('claude-sonnet-5', list);
-  assert.equal(discountFor({ input: 2, output: 10 }, official), undefined);
-  assert.equal(discountFor({ input: 3, output: 12 }, official), undefined);
+  assert.equal(discountFor({ input: 14, output: 70 }, official), undefined);
+  assert.equal(discountFor({ input: 21, output: 105 }, official), undefined);
+  assert.equal(discountFor({ input: 2, output: 10 }, official, { pricingUsdRate: 1 }), undefined);
   assert.equal(discountFor({ input: 1, output: 5 }, undefined), undefined);
   assert.equal(discountFor({ perCall: 0.01 }, official), undefined);
   assert.equal(modelBadge(undefined), undefined);

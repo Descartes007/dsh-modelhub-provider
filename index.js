@@ -27,6 +27,7 @@ import { readLogs, readStatus, readTokenUsage } from './lib/account.js';
 import { compareVersions, diagnose } from './lib/diagnose.js';
 import { explainImageError, imageTool } from './lib/image-tool.js';
 import { generateImages, imageRequest, saveImages } from './lib/images.js';
+import { contextWindowFor, loadModelContext } from './lib/model-context.js';
 import { createPanel, panelRoutes } from './lib/panel.js';
 import { pickerLogoStyle } from './lib/picker-logos.js';
 import { normalizePicker, presentModels } from './lib/picker.js';
@@ -38,6 +39,7 @@ import { fingerprint, redact, siteRoot } from './lib/util.js';
 
 const manifest = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
 const officialList = loadOfficial(new URL('./data/vendor-prices.json', import.meta.url));
+const modelContext = loadModelContext(new URL('./data/model-context.json', import.meta.url));
 
 export const name = 'modelhub';
 export const inject = ['llm'];
@@ -246,6 +248,7 @@ export function apply(ctx, config) {
     const items = [];
     for (const { entry, override } of wanted) {
       const meta = table?.meta?.[entry.id] ?? {};
+      const bundledContext = contextWindowFor(entry.id, modelContext);
       const effective = {
         ...entry,
         ...(meta.description ? { description: meta.description } : {}),
@@ -256,6 +259,7 @@ export function apply(ctx, config) {
         ...(!entry.endpoints && meta.endpoints ? { endpoints: meta.endpoints, protocols: meta.protocols } : {}),
         ...(!entry.input?.length && meta.input ? { input: meta.input } : {}),
         ...(!entry.contextWindow && meta.contextWindow ? { contextWindow: meta.contextWindow } : {}),
+        ...(!entry.contextWindow && !meta.contextWindow && bundledContext ? { contextWindow: bundledContext } : {}),
         ...(!entry.maxTokens && meta.maxTokens ? { maxTokens: meta.maxTokens } : {}),
       };
       const price = table?.prices?.[entry.id];
@@ -308,7 +312,7 @@ export function apply(ctx, config) {
 
   const discountForModel = (modelId, price, status) => {
     if (!pricingEnabled() || !price || officialList.broken) return undefined;
-    return computeDiscount(price, officialFor(modelId, officialList), { exchangeRate: status?.usdExchangeRate });
+    return computeDiscount(price, officialFor(modelId, officialList), { pricingUsdRate: status?.pricingUsdRate });
   };
 
    

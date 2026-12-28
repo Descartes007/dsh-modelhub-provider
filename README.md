@@ -106,9 +106,9 @@ https://github.com/Descartes007/dsh-modelhub-provider.git
 - **没有会话洞察/高峰提示/公告/推荐/自动更新**：ModelHub 没有对应的公开接口或价格规则，本插件不伪造这些数据；官方价数据只用于计算模型折扣徽标，不提供节省额看板。
 - **不做管理员操作**：不调用渠道、模型定价、用户、系统设置或支付接口；这是一个面向普通用户的中继密钥插件。
 - **只使用中继密钥（`sk-...`）**：`/v1/models`、`/api/usage/token/`、`/api/log/token` 均可用中继密钥只读访问。管理 API 需要 Dashboard PAT（`nap_...`）和相应 scope，本插件默认不要求也不保存 PAT。
-- **模型能力元数据保持保守**：当前 ModelHub `/v1/models` 与 `/api/pricing` 不返回逐模型的上下文长度、最大输出、输入模态或推理等级；插件默认按 128K 上下文、32K 输出、文本输入处理，可通过 `models` 配置覆盖。`reasoningLevels` 中的 `off` 暂不提供（ModelHub 没有逐模型的关闭思考方式数据），只提供列出的非 `off` 档位。
+- **模型能力元数据保持保守**：当前 ModelHub `/v1/models` 与 `/api/pricing` 不返回逐模型的上下文长度、最大输出、输入模态或推理等级。插件使用随包 `data/model-context.json`（来自 models.dev 快照）补齐已知模型的上下文长度；未收录的模型回退为 128K 上下文、32K 最大输出和文本输入，可通过 `models` 配置覆盖。`reasoningLevels` 中的 `off` 暂不提供（ModelHub 没有逐模型的关闭思考方式数据），只提供列出的非 `off` 档位。
 - **价格是估算**：按 `/api/pricing` 的倍率和分组倍率换算为 USD/百万 Token，用于展示和 DSH 的 `model.cost`；实际费用以 ModelHub 控制台账单（`/api/log/token` 的 `quota`）为准。若 `/api/pricing` 被管理员关闭或设为需要登录，模型仍可用，只是价格与费用估算不显示。
-- **折扣来自随包快照**：折扣徽标将 ModelHub 当前单价与 `data/vendor-prices.json` 中核对过的厂商官方价比较（CNY 官方价按网关 `usd_exchange_rate` 折算），只在输入、输出都更便宜时显示；没有官方价记录的模型不显示折扣。`tiered_expr` 模型只按基准/标准/非高峰档估算，峰时、长上下文和任务计费以 ModelHub 实际账单为准。
+- **折扣来自随包快照**：折扣徽标将 ModelHub 当前单价与 `data/vendor-prices.json` 中核对过的厂商官方价比较（美元官方价按网关 `pricing_usd_rate` 折算，人民币官方价直接比较），只在输入、输出都更便宜时显示；没有官方价记录的模型不显示折扣。`tiered_expr` 模型只按基准/标准/非高峰档估算，峰时、长上下文和任务计费以 ModelHub 实际账单为准。
 - **用量只覆盖该密钥最近 1,000 条**：ModelHub 的 `/api/log/token` 上限为 1,000 条（`common.MaxRecentItems`）；更早的记录需在 ModelHub 控制台查看。
 
 ## 开发与测试
@@ -118,10 +118,11 @@ cd dsh-plugins/modelhub-provider
 npm test
 ```
 
-测试不联网、不写真实 HOME：`scripts/test.mjs` 用临时目录运行所有 `test/*.test.js`（当前 52 项），并在结束后检查临时 HOME 为空。测试覆盖：
+测试不联网、不写真实 HOME：`scripts/test.mjs` 用临时目录运行所有 `test/*.test.js`（当前 53 项），并在结束后检查临时 HOME 为空。测试覆盖：
 
 - 模型目录解析、按 key 缓存/TTL/磁盘副本、AUTH 清理；
-- `tiered_expr` 表达式定价、官方价对照与折扣徽标、旧版 DSH 不返回徽标；
+- `tiered_expr` 表达式定价、官方价对照与折扣徽标、汇率口径、旧版 DSH 不返回徽标；
+- 随包模型上下文快照与无效条目过滤；
 - DSH 选择器厂商图标、新版 ModelHub 太阳图标样式注入与分组折叠展开；
 - 默认域名 `https://modelhub.crabcrab.cc` 与 `MODELHUB_BASE_URL` / `consoleURL` 覆盖；
 - 协议选择、Gemini 端点、覆盖项与输出上限；
@@ -142,6 +143,7 @@ dsh-plugins/modelhub-provider/
 │   ├── profiles.js          # 模型能力解析
 │   ├── pricing.js           # /api/pricing 解析、tiered_expr 与成本换算
 │   ├── official.js          # 厂商官方价对照与折扣计算
+│   ├── model-context.js     # 随包模型上下文快照读取
 │   ├── picker-logos.js      # 选择器厂商图标与新版 ModelHub 太阳图标样式
 │   ├── account.js           # 状态、密钥额度、日志读取
 │   ├── usage.js             # 日志汇总
@@ -150,6 +152,7 @@ dsh-plugins/modelhub-provider/
 │   ├── images.js / image-tool.js
 │   ├── picker.js / sites.js / api-key.js / util.js
 ├── data/vendor-prices.json # 随包厂商价快照
+├── data/model-context.json  # 随包模型上下文快照
 ├── locale/                  # 插件列表与详情页元数据
 ├── icon.svg                 # ModelHub 新版太阳图标
 ├── cordis.patch.yml

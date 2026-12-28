@@ -31,7 +31,7 @@ test('readStatus normalizes currency and quota fields', async () => {
       success: true,
       data: {
         version: '1.2.3', system_name: 'Hub', quota_per_unit: 500000, display_in_currency: true,
-        quota_display_type: 'cny', usd_exchange_rate: 7, custom_currency_symbol: '¤',
+        quota_display_type: 'cny', usd_exchange_rate: 7, pricing_usd_rate: 6.8, custom_currency_symbol: '¤',
         custom_currency_exchange_rate: 2, server_address: 'https://hub.example',
       },
     }),
@@ -40,6 +40,7 @@ test('readStatus normalizes currency and quota fields', async () => {
   assert.equal(status.quotaPerUnit, 500000);
   assert.equal(status.quotaDisplayType, 'CNY');
   assert.equal(status.usdExchangeRate, 7);
+  assert.equal(status.pricingUsdRate, 6.8);
   assert.equal(status.customCurrencySymbol, '¤');
 });
 

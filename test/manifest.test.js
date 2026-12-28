@@ -15,7 +15,7 @@ test('bundle manifest exports Host, Client, icon, locale and patch', () => {
   assert.equal(pkg.exports['./locale/*.json'], './locale/*.json');
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml');
   assert.equal(pkg.dsh.client.platform, 'web');
-  for (const file of ['index.js', 'client.js', 'icon.svg', 'cordis.patch.yml', 'lib/catalog.js', 'locale/zh.json']) {
+  for (const file of ['index.js', 'client.js', 'icon.svg', 'cordis.patch.yml', 'lib/catalog.js', 'data/model-context.json', 'locale/zh.json']) {
     assert.ok(pkg.files.some((pattern) => pattern === file || (pattern.includes('*') && file.startsWith(pattern.split('*')[0]))), `${file} is packaged`);
   }
 });

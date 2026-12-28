@@ -51,6 +51,7 @@ export async function startMockGateway({
           display_in_currency: true,
           quota_display_type: 'USD',
           usd_exchange_rate: 7,
+          pricing_usd_rate: 1,
           custom_currency_symbol: '$',
           custom_currency_exchange_rate: 1,
           ...status,

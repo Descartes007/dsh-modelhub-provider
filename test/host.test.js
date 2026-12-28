@@ -58,7 +58,7 @@ test('picker hidden and names narrow the picker, never the served models', async
 });
 
 test('models panel exposes prices, metadata and currency settings', async () => {
-  const mock = await startMockGateway({ models: ['gpt-5', 'claude-sonnet-5', 'gpt-5.6-sol'] });
+  const mock = await startMockGateway({ models: ['gpt-5', 'claude-sonnet-5', 'gpt-5.6-sol', 'gpt-6-luna'] });
   const plugin = startPlugin({ key: mock.key, config: at(mock) });
   try {
     const { ok, value } = await plugin.call('models');
@@ -72,6 +72,7 @@ test('models panel exposes prices, metadata and currency settings', async () => 
     assert.equal(value.pricingEnabled, true);
     assert.equal(value.writable, true);
     assert.equal(gpt.contextWindow, 128000);
+    assert.equal(value.models.find((row) => row.id === 'gpt-6-luna').contextWindow, 1050000);
   } finally {
     await plugin.dispose();
     await mock.close();

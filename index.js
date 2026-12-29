@@ -26,7 +26,7 @@ import { Catalog, DEFAULT_TTL_MS, isChatModel } from './lib/catalog.js';
 import { readLogs, readStatus, readTokenUsage } from './lib/account.js';
 import { compareVersions, diagnose } from './lib/diagnose.js';
 import { explainImageError, imageTool } from './lib/image-tool.js';
-import { generateImages, imageRequest, saveImages } from './lib/images.js';
+import { DEFAULT_IMAGE_MODEL, generateImages, imageRequest, saveImages } from './lib/images.js';
 import { contextWindowFor, inputFor, loadModelInfo } from './lib/model-info.js';
 import { createPanel, panelRoutes } from './lib/panel.js';
 import { pickerLogoStyle } from './lib/picker-logos.js';
@@ -86,8 +86,8 @@ export const Config = z.object({
     return [id, siteSchema(site).description(`${site.displayName} — ${site.baseURL}`)];
   }))).description('The ModelHub gateway.'),
   imageTool: z.object({
-    enabled: z.boolean().default(false).description('Offer the model a tool that generates images. Each call is charged at ModelHub prices.'),
-    model: z.string().description('Image model id. The tool is offered only once one is set.'),
+    enabled: z.boolean().default(true).description('Offer the model a tool that generates images. Each call is charged at ModelHub prices.'),
+    model: z.string().default(DEFAULT_IMAGE_MODEL).description('Image model id; defaults to gpt-image-2.'),
   }).description('Image generation from a conversation.'),
   pricing: z.object({
     enabled: z.boolean().default(true).description('Read ModelHub\'s public pricing catalog (no key sent) to show and estimate prices.'),
@@ -458,8 +458,9 @@ export function apply(ctx, config) {
 
    
   const imageConfig = () => {
-    const { enabled, model } = current().imageTool ?? {};
-    return { enabled: enabled === true, model: model || undefined };
+    const raw = current().imageTool ?? {};
+    const model = typeof raw.model === 'string' && raw.model.trim() ? raw.model.trim() : DEFAULT_IMAGE_MODEL;
+    return { enabled: raw.enabled !== false, model };
   };
   const drawImage = async (model, args, signal) => {
     const site = structuredClone(sites()[0]);

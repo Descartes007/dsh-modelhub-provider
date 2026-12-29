@@ -39,7 +39,7 @@ const host = (over = {}) => {
       recent: [{ createdAt: Date.now(), model: 'gpt-5', promptTokens: 100, completionTokens: 20, quota: 500 }],
       status: { quotaPerUnit: 500000, displayInCurrency: true, quotaDisplayType: 'USD' },
     },
-    image: { available: true, enabled: false, model: '', models: ['gpt-image-2'] },
+    image: { available: true, enabled: true, model: 'gpt-image-2', defaultModel: 'gpt-image-2', models: ['gpt-image-2'] },
     imageHistory: { files: [], total: 0 },
     diagnose: { checks: [], text: 'report' },
     links: { console: 'http://hub.test', keys: 'http://hub.test/keys', billing: 'http://hub.test/wallet', usage: 'http://hub.test/usage-logs', pricing: 'http://hub.test/pricing' },
@@ -168,9 +168,34 @@ test('read-only configuration disables model and image writes', async () => {
   assert.equal(rename.props.disabled, true);
   const imageSwitch = page.find((node) => node.type === 'input' && node.props.id === 'mhub-image-enabled')[0];
   assert.equal(imageSwitch.props.disabled, true);
-  assert.equal(page.find((node) => node.type === 'select')[0].props.disabled, true);
+  assert.equal(page.find((node) => node.type === 'input' && node.props.id === 'mhub-image-model')[0].props.disabled, true);
   assert.ok(page.text().includes('does not allow changing the configuration'));
   assert.equal(calls.filter((name) => name === 'saveModels' || name === 'saveImage').length, 0);
+});
+
+test('image panel defaults on and accepts a manually entered image model', async () => {
+  const calls = [];
+  const client = loadClient({
+    lang: 'en',
+    answer: async (name, payload) => {
+      calls.push([name, payload]);
+      if (name === 'saveImage') return { ok: true, value: {} };
+      if (name === 'image') return { ok: true, value: { available: true, enabled: true, model: 'gpt-image-2', defaultModel: 'gpt-image-2', models: [], writable: true } };
+      return host()(name, payload);
+    },
+  });
+  const page = client.mount(PAGE, { view: 'page' });
+  await page.settle();
+  const imageSwitch = page.find((node) => node.type === 'input' && node.props.id === 'mhub-image-enabled')[0];
+  assert.equal(imageSwitch.props.checked, true);
+  assert.doesNotMatch(page.text(), /Choose an image model\./);
+  const field = page.find((node) => node.type === 'input' && node.props.id === 'mhub-image-model')[0];
+  assert.equal(field.props.value, 'gpt-image-2');
+  field.props.onChange({ target: { value: 'custom-image' } });
+  await page.settle();
+  button(page, /^Save image model$/).props.onClick();
+  await page.settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.find(([name]) => name === 'saveImage')[1])), { enabled: true, model: 'custom-image' });
 });
 
 test('a failed self-check keeps a retry action visible', async () => {

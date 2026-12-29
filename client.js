@@ -163,10 +163,13 @@ window.__ModuleLoader__.load({
       usageTruncated: '日志达到 1000 条上限，更早的记录未包含在内。',
       usageUnavailable: '暂时读不到用量日志。',
       imageTitle: '图像生成',
-      imageHint: '开启后，模型可以在对话中调用 ModelHub 的图像生成接口。每生成一张图都会产生费用。',
+      imageHint: '默认开启。启用后，模型可以在对话中调用 ModelHub 的图像生成接口。每生成一张图都会产生费用。',
       imageEnable: '启用对话生图工具',
       imageModel: '生图模型',
       imageNoModel: '请选择一个生图模型。',
+      imageManualHint: (model) => `默认使用 ${model}；也可以直接填写 ModelHub 网关提供的其他生图模型 ID。`,
+      imageNoModels: '网关没有返回生图模型，可直接填写模型 ID。',
+      imageSaveModel: '保存生图模型',
       imageHistory: '生成历史',
       imageHistoryEmpty: '还没有生成过图片。',
       imageReload: '重新加载',
@@ -329,10 +332,13 @@ window.__ModuleLoader__.load({
       usageTruncated: 'The log reached 1,000 entries; older records are not included.',
       usageUnavailable: 'Usage logs cannot be read right now.',
       imageTitle: 'Image generation',
-      imageHint: 'When on, models can call ModelHub\'s image generation endpoint from a conversation. Every image is charged.',
+      imageHint: 'On by default. When on, models can call ModelHub\'s image generation endpoint from a conversation. Every image is charged.',
       imageEnable: 'Enable the image tool in conversations',
       imageModel: 'Image model',
       imageNoModel: 'Choose an image model.',
+      imageManualHint: (model) => `Uses ${model} by default; you can also enter any other image model ID offered by the ModelHub gateway.`,
+      imageNoModels: 'The gateway returned no image models; you can enter a model ID directly.',
+      imageSaveModel: 'Save image model',
       imageHistory: 'Generation history',
       imageHistoryEmpty: 'No images generated yet.',
       imageReload: 'Reload',
@@ -1285,6 +1291,7 @@ window.__ModuleLoader__.load({
           if (check.code === 'OK') return [pick(`生图工具已开启，使用 ${d.model}。`, `Image tool is on, using ${d.model}.`), ''];
           if (check.code === 'OFF') return [pick('生图工具未开启。', 'Image tool is off.'), ''];
           if (check.code === 'NO_MODEL') return [pick('生图工具已开启但没有选择模型。', 'Image tool is on but no model is selected.'), ''];
+          if (check.code === 'NO_IMAGE_MODELS') return [pick(`网关没有返回生图模型，当前填写的 ${d.model} 可能不可用。`, `The gateway returned no image models; the current ${d.model} may be unavailable.`), pick('可在“图像生成”页手动填写模型 ID。', 'Enter the model ID on the Image generation tab.')];
           if (check.code === 'MODEL_GONE') return [pick(`网关不再提供 ${d.model}。`, `The gateway no longer offers ${d.model}.`), ''];
           if (check.code === 'NEEDS_KEY') return [pick('保存密钥后才能检查生图模型。', 'Save a key before checking image models.'), ''];
           return [pick(`读不到 ${d.model} 的生图信息。`, `Details of ${d.model} could not be read.`), ''];
@@ -1338,12 +1345,12 @@ window.__ModuleLoader__.load({
     function ImagePanel({ t, state, call, version }) {
       const data = state.value;
       const readOnly = data?.writable === false;
-      const [model, setModel] = useState('');
+      const [model, setModel] = useState(undefined);
       const [busy, setBusy] = useState(false);
       const [message, setMessage] = useState(undefined);
       const [historyOpen, setHistoryOpen] = useState(false);
       useEffect(() => {
-        if (data && !model) setModel(data.model || data.defaultModel || data.models?.[0] || '');
+        if (data && model === undefined) setModel(data.model || data.defaultModel || data.models?.[0] || '');
       }, [data?.model, data?.defaultModel]);
       const save = async (next, rollback) => {
         setBusy(true);
@@ -1363,6 +1370,21 @@ window.__ModuleLoader__.load({
       if (state.error) return h('div', { className: 'mhub-box' }, h('p', { className: 'mhub-msg bad', role: 'alert' }, t.loadFailed(explain(t, state.error))));
       if (!data?.available) return h('div', { className: 'mhub-box' }, h('h3', { className: 'mhub-box-title' }, t.imageTitle), h('p', { className: 'mhub-note' }, t.imageUnavailable));
       const models = data.models ?? [];
+      const current = model === undefined ? (data.model || data.defaultModel || models[0] || '') : model;
+      const commit = async () => {
+        const chosen = current.trim();
+        if (!chosen) {
+          if (data.enabled) setMessage({ kind: 'bad', text: t.imageNoModel });
+          return;
+        }
+        if (chosen === (data.model || '')) {
+          setModel(chosen);
+          return;
+        }
+        const previous = model;
+        setModel(chosen);
+        await save({ enabled: data.enabled === true, model: chosen }, () => setModel(previous));
+      };
       return h('div', { className: 'mhub-box' },
         h('h3', { className: 'mhub-box-title' }, t.imageTitle),
         h('p', { className: 'mhub-note' }, t.imageHint),
@@ -1373,7 +1395,7 @@ window.__ModuleLoader__.load({
             'aria-checked': data.enabled === true, checked: data.enabled === true, disabled: busy || readOnly,
             onChange: (event) => {
               const enabled = event.target.checked;
-              const chosen = model || data.model || data.defaultModel || models[0] || '';
+              const chosen = current.trim();
               if (enabled && !chosen) {
                 setMessage({ kind: 'bad', text: t.imageNoModel });
                 return;
@@ -1382,18 +1404,23 @@ window.__ModuleLoader__.load({
             },
           }),
           h('span', null, t.imageEnable)),
-        models.length ? h('div', { className: 'mhub-row mhub-field' },
+        h('div', { className: 'mhub-row mhub-field' },
           h('label', { className: 'mhub-label', htmlFor: 'mhub-image-model' }, t.imageModel),
-          h('select', {
-            id: 'mhub-image-model', className: 'mhub-input', value: model || data.model || data.defaultModel || '',
-            disabled: busy || readOnly,
-            onChange: (event) => {
-              const chosen = event.target.value;
-              const previous = model;
-              setModel(chosen);
-              if (data.enabled) void save({ enabled: true, model: chosen }, () => setModel(previous));
+          h('input', {
+            id: 'mhub-image-model', className: 'mhub-input', value: current, placeholder: 'gpt-image-2',
+            list: models.length ? 'mhub-image-models' : undefined, disabled: busy || readOnly,
+            'aria-label': t.imageModel,
+            onChange: (event) => setModel(event.target.value),
+            onKeyDown: (event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                void commit();
+              }
             },
-          }, models.map((id) => h('option', { key: id, value: id }, id)))) : h('p', { className: 'mhub-note' }, t.imageNoModel),
+          }),
+          h('button', { type: 'button', className: 'mhub-btn', disabled: busy || readOnly || !current.trim(), onClick: () => void commit() }, t.imageSaveModel),
+          models.length ? h('datalist', { id: 'mhub-image-models' }, models.map((id) => h('option', { key: id, value: id }))) : null),
+        h('p', { className: 'mhub-note' }, models.length ? t.imageManualHint(current) : t.imageNoModels),
         data.missing ? h('p', { className: 'mhub-msg warn', role: 'status' }, t.imageModelMissing(data.model)) : null,
         readOnly ? h('p', { className: 'mhub-note' }, t.readOnly) : null,
         h(Message, { value: message }),

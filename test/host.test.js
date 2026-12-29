@@ -224,7 +224,7 @@ test('diagnose reports the working setup and classifies a bad key', async () => 
     assert.equal(statuses.models, 'ok OK');
     assert.equal(statuses.protocols, 'ok OK');
     assert.equal(statuses.pricing, 'ok OK');
-    assert.equal(statuses.image, 'off OFF');
+    assert.equal(statuses.image, 'warn NO_IMAGE_MODELS');
     assert.ok(!value.text.includes(mock.key));
   } finally {
     await plugin.dispose();
@@ -244,34 +244,57 @@ test('diagnose reports the working setup and classifies a bad key', async () => 
   }
 });
 
-test('image settings and tool: off by default, enabled only with a chosen model', async () => {
+test('image settings and tool are on by default and accept a manual model', async () => {
   const mock = await startMockGateway({ models: ['gpt-5', 'gpt-image-2'] });
-  const off = startPlugin({ key: mock.key, config: at(mock) });
+  const plugin = startPlugin({ key: mock.key, config: at(mock) });
   try {
-    assert.equal(off.tools.has('modelhub_generate_image'), false);
-    const { value } = await off.call('image');
+    const { value } = await plugin.call('image');
     assert.equal(value.available, true);
-    assert.equal(value.enabled, false);
+    assert.equal(value.enabled, true);
+    assert.equal(value.model, 'gpt-image-2');
     assert.deepEqual(value.models, ['gpt-image-2']);
-    const saved = await off.call('saveImage', { enabled: true, model: 'gpt-image-2' });
-    assert.equal(saved.ok, true);
-    assert.deepEqual(off.writes[0].ops, [{ op: 'set', path: ['imageTool'], value: { enabled: true, model: 'gpt-image-2' } }]);
-  } finally {
-    await off.dispose();
-  }
-  const on = startPlugin({ key: mock.key, config: at(mock, {}, { imageTool: { enabled: true, model: 'gpt-image-2' } }) });
-  try {
-    const tool = on.tools.get('modelhub_generate_image');
+    assert.equal(value.defaultModel, 'gpt-image-2');
+    const tool = plugin.tools.get('modelhub_generate_image');
     assert.ok(tool);
     const result = await tool.execute({ prompt: 'an orange cat' }, { signal: new AbortController().signal, callId: 'call-1' });
     assert.equal(result.images.length, 1);
     assert.ok(fs.existsSync(result.images[0].path));
     assert.match(result.images[0].path, /plugin-data\/dsh-modelhub-provider\/images\/modelhub-/);
-    const history = await on.call('imageHistory');
+    const history = await plugin.call('imageHistory');
     assert.equal(history.value.total, 1);
     assert.match(history.value.files[0], /^modelhub-/);
+    const saved = await plugin.call('saveImage', { enabled: true, model: 'dall-e-3' });
+    assert.equal(saved.ok, true);
+    assert.deepEqual(plugin.writes[0].ops, [{ op: 'set', path: ['imageTool'], value: { enabled: true, model: 'dall-e-3' } }]);
   } finally {
-    await on.dispose();
+    await plugin.dispose();
+  }
+  const off = startPlugin({ key: mock.key, config: at(mock, {}, { imageTool: { enabled: false, model: 'gpt-image-2' } }) });
+  try {
+    assert.equal(off.tools.has('modelhub_generate_image'), false);
+    assert.equal((await off.call('image')).value.enabled, false);
+  } finally {
+    await off.dispose();
+    await mock.close();
+  }
+});
+
+test('image panel uses the default model even when the gateway lists no image models', async () => {
+  const mock = await startMockGateway({ models: ['gpt-5'] });
+  const plugin = startPlugin({ key: mock.key, config: at(mock) });
+  try {
+    assert.ok(plugin.tools.has('modelhub_generate_image'));
+    const { value } = await plugin.call('image');
+    assert.equal(value.enabled, true);
+    assert.equal(value.model, 'gpt-image-2');
+    assert.equal(value.defaultModel, 'gpt-image-2');
+    assert.deepEqual(value.models, []);
+    assert.equal(value.missing, undefined);
+    const saved = await plugin.call('saveImage', { enabled: true, model: 'custom-image-model' });
+    assert.equal(saved.ok, true);
+    assert.deepEqual(plugin.writes[0].ops, [{ op: 'set', path: ['imageTool'], value: { enabled: true, model: 'custom-image-model' } }]);
+  } finally {
+    await plugin.dispose();
     await mock.close();
   }
 });

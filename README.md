@@ -39,7 +39,7 @@ https://github.com/Descartes007/dsh-modelhub-provider.git
 | 模型管理 | **模型管理** 页签支持搜索、按显示/隐藏/有折扣筛选、按厂商分组折叠展开、折扣徽标、逐个开关、改名、编辑模型和恢复默认；模型编辑可修改上下文窗口、最大输出、输入类型（图片输入即开启图像识别）、API 协议和推理等级。显示与隐藏写入 `sites.modelhub.picker`，模型能力写入 `sites.modelhub.modelOverrides`；隐藏只影响选择器，不影响已经使用该模型的会话。 |
 | 价格与额度 | 读取公开的 `GET /api/pricing` 和 `GET /api/status`，解析普通倍率和 `tiered_expr` 表达式定价（取基准/标准/非高峰档的输入输出单价），在模型管理里显示输入/输出单价（按分组倍率换算）和相对厂商官方价的折扣徽标，在页头显示密钥额度、已用额度、账户额度和过期时间。 |
 | 用量统计 | 用中继密钥读取 `GET /api/log/token`（最多最近 1,000 条），按近 7 天、近 30 天或全部汇总 Token、调用次数、额度消耗、按模型和最近调用。 |
-| 图像生成（可选） | 开启后注册 `modelhub_generate_image` 工具，调用 `POST /v1/images/generations`；图片保存在 `$DSH_HOME/plugin-data/dsh-modelhub-provider/images`，面板提供本地生成历史。默认关闭，每次生成都会计费。 |
+| 图像生成 | 默认开启并注册 `modelhub_generate_image` 工具，调用 `POST /v1/images/generations`；默认生图模型为 `gpt-image-2`，可自动带出网关公开的生图模型，也可以在面板里手动填写模型 ID。图片保存在 `$DSH_HOME/plugin-data/dsh-modelhub-provider/images`，面板提供本地生成历史。每次生成都会计费。 |
 | 连接自检 | 在 **用量统计** 底部展开自检：检查 DSH 版本范围、网关连通性、密钥、模型列表、协议、公开价格和生图模型，支持复制脱敏后的诊断文本。自检只发只读 GET，不调用模型。 |
 
 协议支持：OpenAI Chat Completions（`/v1/chat/completions`）、OpenAI Responses（`/v1/responses`）、Anthropic Messages（`/v1/messages`）和 Gemini 原生接口（`/v1beta`）；具体模型走哪种协议由 ModelHub 的 `supported_endpoint_types` 决定。未公布端点类型时按模型名回退到 Claude→Anthropic、其他→OpenAI Chat。
@@ -82,7 +82,7 @@ https://github.com/Descartes007/dsh-modelhub-provider.git
       enabled: true
       group: default
     imageTool:
-      enabled: false
+      enabled: true
       model: gpt-image-2
     catalogTtlMs: 600000
     streamIdleTimeoutMs: 300000
@@ -117,6 +117,7 @@ https://github.com/Descartes007/dsh-modelhub-provider.git
 - **模型能力元数据来自快照与编辑**：当前 ModelHub `/v1/models` 与 `/api/pricing` 不返回逐模型的上下文长度、最大输出、输入模态或推理等级。插件使用随包 `data/model-info.json`（来自 models.dev 快照）补齐已知模型的上下文长度与输入类型；支持图片输入的模型会自动声明 `image`，无需在 DSH 中逐一手动开启图像识别。未收录的模型回退为 128K 上下文、32K 最大输出和文本输入。可在 **模型管理 → 编辑** 中逐模型覆盖上下文、最大输出、输入类型、API 协议和推理等级；显式覆盖优先于快照与网关。`reasoningLevels` 中的 `off` 暂不提供，只提供列出的非 `off` 档位。
 - **价格是估算**：按 `/api/pricing` 的倍率和分组倍率换算为 USD/百万 Token，用于展示和 DSH 的 `model.cost`；实际费用以 ModelHub 控制台账单（`/api/log/token` 的 `quota`）为准。若 `/api/pricing` 被管理员关闭或设为需要登录，模型仍可用，只是价格与费用估算不显示。
 - **折扣来自随包快照**：折扣徽标将 ModelHub 当前单价与 `data/vendor-prices.json` 中核对过的厂商官方价比较（美元官方价按网关 `pricing_usd_rate` 折算，人民币官方价直接比较），只在输入、输出都更便宜时显示；没有官方价记录的模型不显示折扣。`tiered_expr` 模型只按基准/标准/非高峰档估算，峰时、长上下文和任务计费以 ModelHub 实际账单为准。
+- **生图需要网关提供模型**：插件默认开启生图工具，但如果 ModelHub 的 `/v1/models` 没有返回任何生图模型，且网关侧也没有配置可用的生图模型，调用仍会被 ModelHub 拒绝；面板允许手动填写 `gpt-image-2` 或其他已启用的生图模型 ID。
 - **用量只覆盖该密钥最近 1,000 条**：ModelHub 的 `/api/log/token` 上限为 1,000 条（`common.MaxRecentItems`）；更早的记录需在 ModelHub 控制台查看。
 
 ## 开发与测试
@@ -126,7 +127,7 @@ cd dsh-plugins/modelhub-provider
 npm test
 ```
 
-测试不联网、不写真实 HOME：`scripts/test.mjs` 用临时目录运行所有 `test/*.test.js`（当前 56 项），并在结束后检查临时 HOME 为空。测试覆盖：
+测试不联网、不写真实 HOME：`scripts/test.mjs` 用临时目录运行所有 `test/*.test.js`（当前 58 项），并在结束后检查临时 HOME 为空。测试覆盖：
 
 - 模型目录解析、按 key 缓存/TTL/磁盘副本、AUTH 清理；
 - `tiered_expr` 表达式定价、官方价对照与折扣徽标、汇率口径、旧版 DSH 不返回徽标；
@@ -136,8 +137,8 @@ npm test
 - 协议选择与强制覆盖、Gemini 端点、覆盖项与输出上限；
 - `/api/pricing` 换算与 pi-ai 成本；
 - `/api/usage/token/`、`/api/status`、`/api/log/token`；
-- 用量汇总、模型管理写入、模型能力覆盖、自动图片输入、自检、生图工具；
-- Client 页面挂载、密钥保存/移除、模型开关/改名/编辑、自检与 i18n 键一致性。
+- 用量汇总、模型管理写入、模型能力覆盖、自动图片输入、自检、默认开启的生图工具与手动生图模型；
+- Client 页面挂载、密钥保存/移除、模型开关/改名/编辑、图像面板默认开启与手动模型、自检与 i18n 键一致性。
 
 目录结构：
 

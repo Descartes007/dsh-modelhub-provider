@@ -18,6 +18,13 @@ window.__ModuleLoader__.load({
     const ROUTE = 'modelhub';
     const KEY_REF = 'MODELHUB_API_KEY';
     const PANEL_ID = 'modelhub-panel';
+    const API_OPTIONS = [
+      ['openai-completions', 'OpenAI Chat Completions'],
+      ['openai-responses', 'OpenAI Responses'],
+      ['anthropic-messages', 'Anthropic Messages'],
+      ['google-generative-ai', 'Gemini API'],
+    ];
+    const REASONING_OPTIONS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
     let localeService;
     let pageConnection;
 
@@ -55,6 +62,7 @@ window.__ModuleLoader__.load({
       checking: '正在读取模型列表…',
       ready: (n) => `${n} 个可用模型`,
       missing: '保存密钥后，模型会出现在模型选择器里。',
+      manageModelsHint: '在 插件 → ModelHub → 模型管理 中编辑模型、上下文和图片输入。',
       keyInUse: '正在用的密钥',
       keyUnset: '未设置',
       keySet: '已设置',
@@ -115,6 +123,25 @@ window.__ModuleLoader__.load({
       hideAll: '全部隐藏',
       outputCut: (asked, sent) => `配置的 maxTokens 为 ${asked}，实际发送 ${sent}。`,
       pinned: (n) => `配置文件列出了 ${n} 个模型，这里只能管理这些模型。`,
+      edit: '编辑',
+      editFor: (id) => `编辑模型 ${id}`,
+      editTitle: (id) => `编辑 ${id}`,
+      editName: '显示名称',
+      editContextWindow: '上下文窗口',
+      editMaxTokens: '最大输出 Token',
+      editInput: '输入类型',
+      editText: '文本',
+      editImage: '图片',
+      editInputHint: '勾选“图片”后，DSH 会为此模型开启图像识别。',
+      editApi: 'API 协议',
+      editApiAuto: '自动（按网关端点）',
+      editReasoning: '推理等级',
+      editReasoningHint: '勾选模型支持的等级；不勾选则不声明。',
+      editSave: '保存修改',
+      editCancel: '取消编辑',
+      editInvalid: '上下文窗口和最大输出必须是正整数，并至少保留一种输入类型。',
+      customized: '已自定义',
+      imageCapability: '图片输入',
       usageTitle: '用量统计',
       usageRange7: '近 7 天',
       usageRange30: '近 30 天',
@@ -201,6 +228,7 @@ window.__ModuleLoader__.load({
       checking: 'Reading the model list…',
       ready: (n) => `${n} model${n === 1 ? '' : 's'} available`,
       missing: 'Save a key and the models appear in the model picker.',
+      manageModelsHint: 'Edit models, context and image input under Plugins → ModelHub → Models.',
       keyInUse: 'Key in use',
       keyUnset: 'Not set',
       keySet: 'Set',
@@ -261,6 +289,25 @@ window.__ModuleLoader__.load({
       hideAll: 'Hide all',
       outputCut: (asked, sent) => `Configured maxTokens is ${asked}; ${sent} is sent.`,
       pinned: (n) => `The configuration lists ${n} model${n === 1 ? '' : 's'}; only these are served.`,
+      edit: 'Edit',
+      editFor: (id) => `Edit model ${id}`,
+      editTitle: (id) => `Edit ${id}`,
+      editName: 'Display name',
+      editContextWindow: 'Context window',
+      editMaxTokens: 'Maximum output tokens',
+      editInput: 'Input types',
+      editText: 'Text',
+      editImage: 'Images',
+      editInputHint: 'Select Images to enable image recognition in DSH for this model.',
+      editApi: 'API protocol',
+      editApiAuto: 'Automatic (from gateway endpoints)',
+      editReasoning: 'Reasoning levels',
+      editReasoningHint: 'Select the levels the model supports; leave empty to declare none.',
+      editSave: 'Save changes',
+      editCancel: 'Cancel',
+      editInvalid: 'Context window and maximum output must be positive integers, and at least one input type is required.',
+      customized: 'Customized',
+      imageCapability: 'Images',
       usageTitle: 'Usage',
       usageRange7: 'Last 7 days',
       usageRange30: 'Last 30 days',
@@ -735,7 +782,8 @@ window.__ModuleLoader__.load({
                 setEditing(true);
               },
             })),
-          h(Message, { value: message }));
+          h(Message, { value: message }),
+          h('p', { className: 'mhub-note' }, t.manageModelsHint));
       }
       return h('div', { className: 'mhub-card' },
         h('div', { className: 'mhub-head' },
@@ -748,7 +796,8 @@ window.__ModuleLoader__.load({
             setEditing(false);
           } : undefined,
         }),
-        h(Message, { value: k.result }));
+        h(Message, { value: k.result }),
+        h('p', { className: 'mhub-note' }, t.manageModelsHint));
     }
 
      
@@ -807,6 +856,7 @@ window.__ModuleLoader__.load({
       const [filter, setFilter] = useState('all');
       const [editing, setEditing] = useState(undefined);
       const [draft, setDraft] = useState('');
+      const [form, setForm] = useState(undefined);
       const [busy, setBusy] = useState(false);
       const [message, setMessage] = useState(undefined);
       const [collapsed, setCollapsed] = useState(() => new Set());
@@ -841,6 +891,7 @@ window.__ModuleLoader__.load({
         try {
           await call('saveModels', payload);
           setEditing(undefined);
+          setForm(undefined);
           await refresh();
           setMessage({ kind: 'ok', text: t.savedKey });
         } catch (error) {
@@ -849,57 +900,201 @@ window.__ModuleLoader__.load({
           setBusy(false);
         }
       };
-      const row = (model) => h('div', { key: model.id, className: 'mhub-model-row' },
-        h('input', {
-          type: 'checkbox', role: 'switch', className: 'mhub-switch',
-          'aria-label': `${model.shown ? t.hide : t.show} ${model.id}`,
-          'aria-checked': model.shown, checked: model.shown, disabled: busy || readOnly,
-          onChange: (event) => void save({ changes: { [model.id]: event.target.checked } }),
-        }),
-        h('div', { className: 'mhub-model-main' },
-          editing === model.id
-            ? h('div', { className: 'mhub-row mhub-rename' },
+      const openEditor = (model) => {
+        setEditing(undefined);
+        const values = {
+          name: model.name || '',
+          contextWindow: model.contextWindow ? String(model.contextWindow) : '',
+          maxTokens: model.maxTokens ? String(model.maxTokens) : '',
+          text: model.text !== false,
+          image: model.image === true,
+          api: model.api || '',
+          reasoning: Array.isArray(model.reasoningLevels) ? [...model.reasoningLevels] : [],
+        };
+        setForm({ id: model.id, initial: { ...values, reasoning: [...values.reasoning] }, ...values });
+      };
+      const updateForm = (patch) => setForm((current) => current ? { ...current, ...patch } : current);
+      const toggleReasoning = (level) => setForm((current) => current ? {
+        ...current,
+        reasoning: current.reasoning.includes(level)
+          ? current.reasoning.filter((entry) => entry !== level)
+          : [...current.reasoning, level],
+      } : current);
+      const saveEdit = async (model) => {
+        if (!form || form.id !== model.id || busy || readOnly) return;
+        const initial = form.initial;
+        const name = form.name.trim();
+        const names = {};
+        if (name !== initial.name.trim()) names[model.id] = name;
+        const next = { ...(model.overrides ?? {}) };
+        let changed = false;
+        let invalid = false;
+        for (const key of ['contextWindow', 'maxTokens']) {
+          const raw = form[key];
+          if (raw === initial[key]) continue;
+          changed = true;
+          if (String(raw).trim() === '') {
+            delete next[key];
+            continue;
+          }
+          const value = Number(String(raw).trim());
+          if (!Number.isInteger(value) || value <= 0) invalid = true;
+          else next[key] = value;
+        }
+        if (form.text !== initial.text || form.image !== initial.image) {
+          changed = true;
+          if (!form.text && !form.image) invalid = true;
+          else next.input = [...(form.text ? ['text'] : []), ...(form.image ? ['image'] : [])];
+        }
+        if (form.api !== initial.api) {
+          changed = true;
+          if (form.api) next.api = form.api;
+          else delete next.api;
+        }
+        if ([...initial.reasoning].sort().join(',') !== [...form.reasoning].sort().join(',')) {
+          changed = true;
+          const levels = REASONING_OPTIONS.filter((level) => form.reasoning.includes(level));
+          if (levels.length) next.reasoningLevels = levels;
+          else delete next.reasoningLevels;
+        }
+        if (invalid) {
+          setMessage({ kind: 'bad', text: t.editInvalid });
+          return;
+        }
+        const payload = {};
+        if (Object.keys(names).length) payload.names = names;
+        if (changed && JSON.stringify(next) !== JSON.stringify(model.overrides ?? {})) payload.overrides = { [model.id]: next };
+        if (!payload.names && !payload.overrides) {
+          setForm(undefined);
+          return;
+        }
+        await save(payload);
+      };
+      const editor = (model) => h('div', { className: 'mhub-model-editor' },
+        h('div', { className: 'mhub-edit-grid' },
+          h('label', { className: 'mhub-edit-field' },
+            h('span', { className: 'mhub-edit-label' }, t.editName),
+            h('input', {
+              className: 'mhub-input', value: form.name, placeholder: model.defaultName,
+              disabled: busy || readOnly, 'aria-label': `${t.editName} ${model.id}`,
+              onChange: (event) => updateForm({ name: event.target.value }),
+            })),
+          h('label', { className: 'mhub-edit-field' },
+            h('span', { className: 'mhub-edit-label' }, t.editContextWindow),
+            h('input', {
+              className: 'mhub-input', type: 'number', min: 1, step: 1,
+              value: form.contextWindow, disabled: busy || readOnly,
+              'aria-label': `${t.editContextWindow} ${model.id}`,
+              onChange: (event) => updateForm({ contextWindow: event.target.value }),
+            })),
+          h('label', { className: 'mhub-edit-field' },
+            h('span', { className: 'mhub-edit-label' }, t.editMaxTokens),
+            h('input', {
+              className: 'mhub-input', type: 'number', min: 1, step: 1,
+              value: form.maxTokens, disabled: busy || readOnly,
+              'aria-label': `${t.editMaxTokens} ${model.id}`,
+              onChange: (event) => updateForm({ maxTokens: event.target.value }),
+            })),
+          h('label', { className: 'mhub-edit-field' },
+            h('span', { className: 'mhub-edit-label' }, t.editApi),
+            h('select', {
+              className: 'mhub-input', value: form.api, disabled: busy || readOnly,
+              'aria-label': `${t.editApi} ${model.id}`,
+              onChange: (event) => updateForm({ api: event.target.value }),
+            },
+            h('option', { value: '' }, t.editApiAuto),
+            API_OPTIONS.map(([value, label]) => h('option', { key: value, value }, label))))),
+        h('fieldset', { className: 'mhub-edit-group' },
+          h('legend', { className: 'mhub-edit-label' }, t.editInput),
+          h('div', { className: 'mhub-edit-options' },
+            h('label', { className: 'mhub-edit-check' },
               h('input', {
-                className: 'mhub-input', value: draft, autoFocus: true,
-                'aria-label': t.renameFor(model.id),
-                onChange: (event) => setDraft(event.target.value),
-                onKeyDown: (event) => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault();
-                    if (!busy && !readOnly) void save({ names: { [model.id]: draft.trim() } });
-                  } else if (event.key === 'Escape') {
-                    setEditing(undefined);
-                  }
-                },
-              }),
-              h('button', { type: 'button', className: 'mhub-btn primary', disabled: busy || readOnly, onClick: () => void save({ names: { [model.id]: draft.trim() } }) }, t.renameSave),
-              h('button', { type: 'button', className: 'mhub-btn', disabled: busy, onClick: () => setEditing(undefined) }, t.renameCancel))
-            : h('div', { className: 'mhub-model-title' },
-              h('strong', null, model.name || model.defaultName),
-              model.name ? h('span', { className: 'mhub-dim' }, model.id) : null,
-              model.discount ? h('span', {
-                className: `mhub-discount ${model.discount.tier ?? ''}`,
-                title: t.discountBadge(model.discount.tenths, model.discount.off),
-              }, t.discountBadge(model.discount.tenths, model.discount.off)) : null,
-              h('button', {
-                type: 'button', className: 'mhub-link mhub-inline-btn',
-                'aria-label': `${t.rename} ${model.id}`,
-                disabled: busy || readOnly,
-                onClick: () => {
-                  setEditing(model.id);
-                  setDraft(model.name || '');
-                },
-              }, t.rename)),
-          model.description ? h('p', { className: 'mhub-note mhub-model-desc' }, model.description) : null,
-          h('div', { className: 'mhub-model-meta' },
-            model.contextWindow ? h('span', null, formatContext(model.contextWindow, t)) : null,
-            (model.endpoints ?? []).map((endpoint) => h('span', { key: endpoint, className: 'mhub-chip' }, endpoint)),
-            model.price?.perCall !== undefined
-              ? h('span', { className: 'mhub-price' }, t.perCall(formatUsd(model.price.perCall, data?.status)))
-              : model.price?.input !== undefined
-                ? h('span', { className: 'mhub-price' }, t.perMillion(formatUsd(model.price.input, data?.status), formatUsd(model.price.output, data?.status)))
-                : null,
-            model.outputCut ? h('span', { className: 'mhub-dim' }, t.outputCut(model.outputCut.asked, model.outputCut.sent)) : null)));
+                type: 'checkbox', checked: form.text, disabled: busy || readOnly,
+                'aria-label': `${t.editText} ${model.id}`,
+                onChange: (event) => updateForm({ text: event.target.checked }),
+              }), t.editText),
+            h('label', { className: 'mhub-edit-check' },
+              h('input', {
+                type: 'checkbox', checked: form.image, disabled: busy || readOnly,
+                'aria-label': `${t.editImage} ${model.id}`,
+                onChange: (event) => updateForm({ image: event.target.checked }),
+              }), t.editImage)),
+          h('p', { className: 'mhub-note' }, t.editInputHint)),
+        h('fieldset', { className: 'mhub-edit-group' },
+          h('legend', { className: 'mhub-edit-label' }, t.editReasoning),
+          h('div', { className: 'mhub-edit-options' },
+            REASONING_OPTIONS.map((level) => h('label', { key: level, className: 'mhub-edit-check' },
+              h('input', {
+                type: 'checkbox', checked: form.reasoning.includes(level), disabled: busy || readOnly,
+                'aria-label': `${t.editReasoning} ${level} ${model.id}`,
+                onChange: () => toggleReasoning(level),
+              }), level))),
+          h('p', { className: 'mhub-note' }, t.editReasoningHint)),
+        h('div', { className: 'mhub-row' },
+          h('button', { type: 'button', className: 'mhub-btn primary', disabled: busy || readOnly, onClick: () => void saveEdit(model) }, t.editSave),
+          h('button', { type: 'button', className: 'mhub-btn', disabled: busy, onClick: () => setForm(undefined) }, t.editCancel)));
+      const row = (model) => h('div', { key: model.id, className: 'mhub-model' },
+        h('div', { className: 'mhub-model-row' },
+          h('input', {
+            type: 'checkbox', role: 'switch', className: 'mhub-switch',
+            'aria-label': `${model.shown ? t.hide : t.show} ${model.id}`,
+            'aria-checked': model.shown, checked: model.shown, disabled: busy || readOnly,
+            onChange: (event) => void save({ changes: { [model.id]: event.target.checked } }),
+          }),
+          h('div', { className: 'mhub-model-main' },
+            editing === model.id
+              ? h('div', { className: 'mhub-row mhub-rename' },
+                h('input', {
+                  className: 'mhub-input', value: draft, autoFocus: true,
+                  'aria-label': t.renameFor(model.id),
+                  onChange: (event) => setDraft(event.target.value),
+                  onKeyDown: (event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      if (!busy && !readOnly) void save({ names: { [model.id]: draft.trim() } });
+                    } else if (event.key === 'Escape') {
+                      setEditing(undefined);
+                    }
+                  },
+                }),
+                h('button', { type: 'button', className: 'mhub-btn primary', disabled: busy || readOnly, onClick: () => void save({ names: { [model.id]: draft.trim() } }) }, t.renameSave),
+                h('button', { type: 'button', className: 'mhub-btn', disabled: busy, onClick: () => setEditing(undefined) }, t.renameCancel))
+              : h('div', { className: 'mhub-model-title' },
+                h('strong', null, model.name || model.defaultName),
+                model.name ? h('span', { className: 'mhub-dim' }, model.id) : null,
+                model.discount ? h('span', {
+                  className: `mhub-discount ${model.discount.tier ?? ''}`,
+                  title: t.discountBadge(model.discount.tenths, model.discount.off),
+                }, t.discountBadge(model.discount.tenths, model.discount.off)) : null,
+                h('button', {
+                  type: 'button', className: 'mhub-link mhub-inline-btn',
+                  'aria-label': `${t.rename} ${model.id}`,
+                  disabled: busy || readOnly,
+                  onClick: () => {
+                    setForm(undefined);
+                    setEditing(model.id);
+                    setDraft(model.name || '');
+                  },
+                }, t.rename),
+                h('button', {
+                  type: 'button', className: 'mhub-link mhub-inline-btn',
+                  'aria-label': t.editFor(model.id),
+                  disabled: busy || readOnly,
+                  onClick: () => openEditor(model),
+                }, t.edit)),
+            model.description ? h('p', { className: 'mhub-note mhub-model-desc' }, model.description) : null,
+            h('div', { className: 'mhub-model-meta' },
+              model.contextWindow ? h('span', null, formatContext(model.contextWindow, t)) : null,
+              model.image ? h('span', { className: 'mhub-chip' }, t.imageCapability) : null,
+              model.customized ? h('span', { className: 'mhub-chip mhub-chip-custom' }, t.customized) : null,
+              (model.endpoints ?? []).map((endpoint) => h('span', { key: endpoint, className: 'mhub-chip' }, endpoint)),
+              model.price?.perCall !== undefined
+                ? h('span', { className: 'mhub-price' }, t.perCall(formatUsd(model.price.perCall, data?.status)))
+                : model.price?.input !== undefined
+                  ? h('span', { className: 'mhub-price' }, t.perMillion(formatUsd(model.price.input, data?.status), formatUsd(model.price.output, data?.status)))
+                  : null,
+              model.outputCut ? h('span', { className: 'mhub-dim' }, t.outputCut(model.outputCut.asked, model.outputCut.sent)) : null))),
+        form?.id === model.id ? editor(model) : null);
       return h('div', { className: 'mhub-box' },
         h('div', { className: 'mhub-row mhub-between' },
           h('div', null,
@@ -1387,6 +1582,17 @@ window.__ModuleLoader__.load({
       .mhub-model-row{display:flex;align-items:flex-start;gap:10px;padding:9px 10px;border:1px solid transparent;border-radius:10px}
       .mhub-model-row:hover{background:var(--mhub-hover)}
       .mhub-switch{align-self:center}
+      .mhub-model{display:flex;flex-direction:column;min-width:0}
+      .mhub-model-editor{display:flex;flex-direction:column;gap:10px;margin:0 10px 10px 38px;padding:12px;border:1px solid var(--mhub-line);border-radius:10px;background:var(--mhub-soft);min-width:0}
+      .mhub-edit-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+      .mhub-edit-field{display:flex;flex-direction:column;gap:4px;min-width:0}
+      .mhub-edit-label{font-size:11.5px;font-weight:600;color:var(--mhub-ink2)}
+      .mhub-edit-field .mhub-input{flex:none;width:100%}
+      .mhub-edit-group{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;border:0;min-width:0}
+      .mhub-edit-group .mhub-note{margin:0}
+      .mhub-edit-options{display:flex;flex-wrap:wrap;gap:6px 14px}
+      .mhub-edit-check{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--mhub-ink)}
+      .mhub-chip-custom{background:color-mix(in srgb,var(--mhub-accent) 14%,transparent);color:var(--mhub-accent)}
       .mhub-model-main{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1}
       .mhub-model-title{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;min-width:0}
       .mhub-model-title strong,.mhub-key-stat,.mhub-check-row strong{overflow-wrap:anywhere}

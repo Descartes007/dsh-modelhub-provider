@@ -7,7 +7,8 @@ const PAGE = 'plugins.bundle.config#@modelhub/dsh-modelhub-provider';
 const CARD = 'settings.models.provider-card#modelhub';
 
 const model = (id, more = {}) => ({
-  id, defaultName: id, shown: true, text: true, image: false, contextWindow: 128000, ...more,
+  id, defaultName: id, shown: true, text: true, image: false, contextWindow: 128000, maxTokens: 32768,
+  api: 'openai-completions', reasoningLevels: [], overrides: {}, customized: false, ...more,
 });
 
 const host = (over = {}) => {
@@ -221,6 +222,41 @@ test('usage panel renders totals and rows from the ModelHub logs summary', async
   assert.match(page.text(), /470/);
   assert.match(page.text(), /gpt-5/);
   assert.match(page.text(), /my-key/);
+});
+
+test('model editor saves name, capacity, input, protocol and reasoning overrides', async () => {
+  const calls = [];
+  const client = loadClient({
+    lang: 'en',
+    answer: async (name, payload) => {
+      calls.push([name, payload]);
+      if (name === 'saveModels') return { ok: true, value: {} };
+      return host()(name, payload);
+    },
+  });
+  const page = client.mount(PAGE, { view: 'page' });
+  await page.settle();
+  page.find((node) => node.props['aria-label'] === 'Edit model gpt-5' && node.type === 'button')[0].props.onClick();
+  await page.settle();
+  const field = (label) => page.find((node) => node.props['aria-label'] === label)[0];
+  field('Display name gpt-5').props.onChange({ target: { value: 'Five' } });
+  field('Context window gpt-5').props.onChange({ target: { value: '200000' } });
+  field('Maximum output tokens gpt-5').props.onChange({ target: { value: '64000' } });
+  field('Images gpt-5').props.onChange({ target: { checked: true } });
+  field('API protocol gpt-5').props.onChange({ target: { value: 'openai-responses' } });
+  field('Reasoning levels high gpt-5').props.onChange({ target: { checked: true } });
+  await page.settle();
+  button(page, /^Save changes$/).props.onClick();
+  await page.settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.find(([name]) => name === 'saveModels')[1])), {
+    names: { 'gpt-5': 'Five' },
+    overrides: {
+      'gpt-5': {
+        contextWindow: 200000, maxTokens: 64000, input: ['text', 'image'],
+        api: 'openai-responses', reasoningLevels: ['high'],
+      },
+    },
+  });
 });
 
 test('models show discounts, filter discounted models and collapse vendor groups', async () => {

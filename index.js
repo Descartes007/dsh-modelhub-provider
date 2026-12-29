@@ -27,7 +27,7 @@ import { readLogs, readStatus, readTokenUsage } from './lib/account.js';
 import { compareVersions, diagnose } from './lib/diagnose.js';
 import { explainImageError, imageTool } from './lib/image-tool.js';
 import { generateImages, imageRequest, saveImages } from './lib/images.js';
-import { contextWindowFor, loadModelContext } from './lib/model-context.js';
+import { contextWindowFor, inputFor, loadModelInfo } from './lib/model-info.js';
 import { createPanel, panelRoutes } from './lib/panel.js';
 import { pickerLogoStyle } from './lib/picker-logos.js';
 import { normalizePicker, presentModels } from './lib/picker.js';
@@ -39,7 +39,7 @@ import { fingerprint, redact, siteRoot } from './lib/util.js';
 
 const manifest = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
 const officialList = loadOfficial(new URL('./data/vendor-prices.json', import.meta.url));
-const modelContext = loadModelContext(new URL('./data/model-context.json', import.meta.url));
+const modelInfo = loadModelInfo(new URL('./data/model-info.json', import.meta.url));
 
 export const name = 'modelhub';
 export const inject = ['llm'];
@@ -51,6 +51,14 @@ const Model = z.object({
   maxTokens: z.number().step(1).min(1).description('Maximum output tokens, sent as the per-request cap.'),
   input: z.array(z.union(['text', 'image'])).default(undefined).description('Input types the model accepts.'),
   reasoningLevels: z.array(z.union([...LEVELS])).default(undefined).description('Reasoning levels to offer. Only list levels the model accepts.'),
+  api: z.union([...APIS]).description('Force the wire protocol for this model.'),
+});
+
+const ModelOverride = z.object({
+  contextWindow: z.number().step(1).min(1).description('Context window in tokens.'),
+  maxTokens: z.number().step(1).min(1).description('Maximum output tokens.'),
+  input: z.array(z.union(['text', 'image'])).default(undefined).description('Input types the model accepts.'),
+  reasoningLevels: z.array(z.union([...LEVELS])).default(undefined).description('Reasoning levels to offer.'),
   api: z.union([...APIS]).description('Force the wire protocol for this model.'),
 });
 
@@ -68,6 +76,7 @@ const siteSchema = (site) => z.object({
   apiKeyEnv: z.string().role('credential-ref').default(site.apiKeyEnv).description('Credential reference holding the gateway relay key.'),
   headers: z.dict(z.string()).description('Extra HTTP headers for this gateway only.'),
   models: z.array(Model).default([]).description('Empty serves every chat model the gateway lists for your key. A non-empty list serves exactly these.'),
+  modelOverrides: z.dict(ModelOverride).description('Per-model edits applied on top of gateway and bundled model metadata.'),
   picker: Picker.description('Which of the served models the model picker shows. Does not affect conversations already using a model.'),
 });
 
@@ -248,7 +257,8 @@ export function apply(ctx, config) {
     const items = [];
     for (const { entry, override } of wanted) {
       const meta = table?.meta?.[entry.id] ?? {};
-      const bundledContext = contextWindowFor(entry.id, modelContext);
+      const bundledContext = contextWindowFor(entry.id, modelInfo);
+      const bundledInput = inputFor(entry.id, modelInfo);
       const effective = {
         ...entry,
         ...(meta.description ? { description: meta.description } : {}),
@@ -258,12 +268,14 @@ export function apply(ctx, config) {
         ...(meta.ownedBy ? { ownedBy: meta.ownedBy } : {}),
         ...(!entry.endpoints && meta.endpoints ? { endpoints: meta.endpoints, protocols: meta.protocols } : {}),
         ...(!entry.input?.length && meta.input ? { input: meta.input } : {}),
+        ...(!entry.input?.length && !meta.input?.length && bundledInput ? { input: bundledInput } : {}),
         ...(!entry.contextWindow && meta.contextWindow ? { contextWindow: meta.contextWindow } : {}),
         ...(!entry.contextWindow && !meta.contextWindow && bundledContext ? { contextWindow: bundledContext } : {}),
         ...(!entry.maxTokens && meta.maxTokens ? { maxTokens: meta.maxTokens } : {}),
       };
       const price = table?.prices?.[entry.id];
-      const resolved = resolveModel(site, effective, { override, price });
+      const savedOverride = site.modelOverrides?.[entry.id];
+      const resolved = resolveModel(site, effective, { override: { ...override, ...(savedOverride ?? {}) }, price });
       if (!resolved) continue;
       items.push({
         model: resolved.model,
@@ -418,7 +430,7 @@ export function apply(ctx, config) {
       }
     }
   });
-  const pickers = () => JSON.stringify(sites().map((site) => pickerFor(site.id)));
+  const pickers = () => JSON.stringify(sites().map((site) => ({ picker: pickerFor(site.id), overrides: site.modelOverrides })));
   let shownPickers = pickers();
   ctx.on('loader/volatile-update', () => {
     sitesMemo = undefined;
@@ -491,6 +503,7 @@ export function apply(ctx, config) {
   const panel = createPanel({
     site: () => structuredClone(sites()[0]),
     picker: () => pickerFor(sites()[0].id),
+    modelOverrides: () => structuredClone(sites()[0].modelOverrides ?? {}),
     findKey,
     requireKey: keyFor,
     keyRev: (_site, key) => fingerprint(key),

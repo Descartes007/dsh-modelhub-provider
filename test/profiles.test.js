@@ -34,9 +34,10 @@ test('resolveModel builds a pi-ai model with base URL by protocol', () => {
 test('overrides set display name, context, input and requested output cap', () => {
   const [entry] = parseModelList({ data: [{ id: 'gpt-5', supported_endpoint_types: ['openai'], context_length: 64000 }] });
   const { model, cut } = resolveModel(site, entry, {
-    override: { name: 'My GPT', contextWindow: 100000, maxTokens: 200000, input: ['image'], reasoningLevels: ['low', 'high'] },
+    override: { name: 'My GPT', contextWindow: 100000, maxTokens: 200000, input: ['image'], reasoningLevels: ['low', 'high'], api: 'openai-responses' },
   });
   assert.equal(model.name, 'My GPT');
+  assert.equal(model.api, 'openai-responses');
   assert.equal(model.contextWindow, 100000);
   assert.deepEqual(model.input, ['image']);
   assert.equal(model.maxTokens, 128000);

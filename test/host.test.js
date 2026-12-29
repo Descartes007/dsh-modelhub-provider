@@ -72,7 +72,13 @@ test('models panel exposes prices, metadata and currency settings', async () => 
     assert.equal(value.pricingEnabled, true);
     assert.equal(value.writable, true);
     assert.equal(gpt.contextWindow, 128000);
-    assert.equal(value.models.find((row) => row.id === 'gpt-6-luna').contextWindow, 1050000);
+    const luna = value.models.find((row) => row.id === 'gpt-6-luna');
+    assert.equal(luna.contextWindow, 1050000);
+    assert.equal(luna.text, true);
+    assert.equal(luna.image, true);
+    assert.deepEqual(luna.reasoningLevels, []);
+    assert.equal(luna.customized, false);
+    assert.deepEqual((await plugin.adapter.listModels('modelhub')).find((row) => row.id === 'gpt-6-luna').inputModalities, ['text', 'image']);
   } finally {
     await plugin.dispose();
     await mock.close();
@@ -95,10 +101,58 @@ test('saveModels writes only the picker path, serializes saves, and reset unsets
     const reset = await plugin.call('saveModels', { reset: true });
     assert.equal(reset.ok, true);
     assert.deepEqual(plugin.writes[1].ops, [{ op: 'unset', path: ['sites', 'modelhub', 'picker'] }]);
-    for (const bad of [{}, { changes: { 'gpt-5': 'no' } }, { changes: ['gpt-5'] }, { names: { 'gpt-5': 1 } }, { reset: 'yes' }]) {
+    for (const bad of [
+      {}, { changes: { 'gpt-5': 'no' } }, { changes: ['gpt-5'] }, { names: { 'gpt-5': 1 } }, { reset: 'yes' },
+      { overrides: [] }, { overrides: { 'gpt-5': { contextWindow: 0 } } }, { overrides: { 'gpt-5': { input: [] } } },
+      { overrides: { missing: { maxTokens: 10 } } },
+    ]) {
       assert.equal((await plugin.call('saveModels', bad)).ok, false, JSON.stringify(bad));
     }
     assert.equal(plugin.writes.length, 2);
+  } finally {
+    await plugin.dispose();
+    await mock.close();
+  }
+});
+
+test('saveModels stores per-model edits, exposes them to the adapter, and reset clears them', async () => {
+  const mock = await startMockGateway({ models: ['gpt-5', 'gpt-6-luna'] });
+  const plugin = startPlugin({ key: mock.key, config: at(mock) });
+  const override = {
+    contextWindow: 200000, maxTokens: 64000, input: ['text', 'image'],
+    reasoningLevels: ['low', 'high'], api: 'openai-responses',
+  };
+  try {
+    assert.deepEqual((await plugin.adapter.listModels('modelhub')).find((row) => row.id === 'gpt-6-luna').inputModalities, ['text', 'image']);
+    const saved = await plugin.call('saveModels', { overrides: { 'gpt-5': override } });
+    assert.equal(saved.ok, true);
+    assert.deepEqual(plugin.writes[0], {
+      ns: 'modelhub',
+      ops: [{ op: 'set', path: ['sites', 'modelhub', 'modelOverrides'], value: { 'gpt-5': override } }],
+    });
+    plugin.configure(at(mock, { modelOverrides: plugin.writes[0].ops[0].value }));
+    assert.ok(plugin.emitted.some(([event, id]) => event === 'llm/models-updated' && id === 'modelhub'));
+    const bound = await plugin.adapter.bind('modelhub');
+    const model = bound.resolved.items.find((item) => item.model.id === 'gpt-5').model;
+    assert.equal(model.contextWindow, 200000);
+    assert.equal(model.maxTokens, 64000);
+    assert.deepEqual(model.input, ['text', 'image']);
+    assert.equal(model.api, 'openai-responses');
+    assert.equal(model.reasoning, true);
+    const panel = await plugin.call('models');
+    assert.equal(panel.value.untouched, false);
+    const row = panel.value.models.find((item) => item.id === 'gpt-5');
+    assert.equal(row.contextWindow, 200000);
+    assert.equal(row.maxTokens, 64000);
+    assert.equal(row.image, true);
+    assert.equal(row.api, 'openai-responses');
+    assert.equal(row.customized, true);
+    const reset = await plugin.call('saveModels', { reset: true });
+    assert.equal(reset.ok, true);
+    assert.deepEqual(plugin.writes[1].ops, [
+      { op: 'unset', path: ['sites', 'modelhub', 'picker'] },
+      { op: 'unset', path: ['sites', 'modelhub', 'modelOverrides'] },
+    ]);
   } finally {
     await plugin.dispose();
     await mock.close();

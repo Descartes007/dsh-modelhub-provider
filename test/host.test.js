@@ -22,6 +22,13 @@ test('registers one provider route, discovers models and maps protocols', async 
     assert.deepEqual(plugin.registeredRoutes[0], ['modelhub']);
     assert.deepEqual(await plugin.adapter.listModels('modelhub').then((rows) => rows.map((row) => row.id)), ['gpt-5', 'claude-sonnet-5', 'gpt-5.6-sol', 'gemini-3-pro']);
     const bound = await plugin.adapter.bind('modelhub');
+    const profile = bound.inner.config.profiles().get('modelhub');
+    assert.equal(profile.maxRequestImageBytes, 20 * 1024 * 1024);
+    assert.equal(profile.maxRequestImages, 50);
+    assert.equal(profile.imageOffloadCountQuantum, 10);
+    assert.equal(profile.requestImageBudgetCount, 20);
+    assert.equal(profile.requestImagePixelBudget, 2048 * 2048);
+    assert.equal(profile.maxImageBytes, 1024 * 1024);
     assert.deepEqual(bound.resolved.items.map((row) => [row.model.id, row.model.api]), [
       ['gpt-5', 'openai-completions'],
       ['claude-sonnet-5', 'anthropic-messages'],
@@ -322,6 +329,11 @@ test('picker gets discount badges and vendor logos from ModelHub prices', async 
   });
   const plugin = startPlugin({ key: mock.key, config: at(mock) });
   try {
+    const first = await plugin.adapter.listModels('modelhub');
+    assert.deepEqual(first.find((row) => row.id === 'deepseek-flash').badge, {
+      text: { en: '42% off', zh: '5.8 折' },
+      tone: 'success',
+    });
     const { value } = await plugin.call('models');
     const flash = value.models.find((row) => row.id === 'deepseek-flash');
     assert.equal(flash.price.input, 0.0857142857);
